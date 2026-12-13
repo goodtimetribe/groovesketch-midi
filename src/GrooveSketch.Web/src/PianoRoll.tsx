@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { PlaybackState, PlaybackTransport } from "./playback";
-import { createTracks, rgba, trackNoteColor, tracksForRendering, type MelodicContent, type TrackViewModel } from "./trackView";
+import { createTracks, rgba, trackNoteColor, tracksForRendering, type TrackViewModel } from "./trackView";
+import { trackDocumentsFromLegacy, type LegacyMelodicContent } from "./trackDocuments";
 import { hardwareTracks, melodicTrackIds, type MelodicTrackId } from "./hardwareTracks";
 import { actionDescriptionForRole, actionLabel, actionsForRole, roleLabel, actionButtonLabel,
   type ActionableRole, type TrackAction } from "./trackActions";
 import type { GenerationPackage, NoteData } from "./types";
 
 export type FocusTrack = MelodicTrackId | "drums";
-type Workflow = { content: MelodicContent; busy: boolean; disabled: boolean; patternSelected: boolean;
+type Workflow = { content: LegacyMelodicContent; busy: boolean; disabled: boolean; patternSelected: boolean;
   generate: (track: FocusTrack, role: ActionableRole, action: TrackAction) => void };
 interface Props {
   pkg: GenerationPackage; transport: PlaybackTransport; playbackState: PlaybackState; chordNotes: NoteData[]; drumNotes?: NoteData[];
@@ -24,6 +25,7 @@ export default function PianoRoll({ pkg, transport, playbackState, chordNotes, d
   const [quickConfirmation, setQuickConfirmation] = useState<string | null>(null);
   const [focus, setFocus] = useState(workflow ? "synth1" : "bass");
   const tracks = useMemo(() => createTracks(pkg, chordNotes, visibility, drumNotes, workflow?.content), [pkg, chordNotes, visibility, drumNotes, workflow?.content]);
+  const workflowTracks = useMemo(() => workflow ? trackDocumentsFromLegacy(workflow.content) : [], [workflow]);
   const rendering = useMemo(() => tracksForRendering(tracks, focus), [tracks, focus]);
   const notes = useMemo(() => rendering.flatMap(({ track }) => track.notes), [rendering]);
   const sections = pkg.effectiveConfiguration.sections;
@@ -111,14 +113,14 @@ export default function PianoRoll({ pkg, transport, playbackState, chordNotes, d
     bass: "synth1", chords: "synth2", lead: "midi1", pad: "midi2",
   };
   const quickTrackForRole = (role: Exclude<ActionableRole, "drums" | "aux-percussion">): MelodicTrackId => {
-    const assigned = melodicTrackIds.find((id) => workflow?.content[id].role === role);
+    const assigned = melodicTrackIds.find((_, index) => workflowTracks[index]?.role === role);
     return assigned ?? defaultTrackByRole[role];
   };
   const quickTrackAssignments = (() => {
     const assignments: Partial<Record<typeof melodicRoles[number], MelodicTrackId>> = {};
     const used = new Set<MelodicTrackId>();
     for (const role of melodicRoles) {
-      const assigned = melodicTrackIds.find((id) => workflow?.content[id].role === role);
+      const assigned = melodicTrackIds.find((_, index) => workflowTracks[index]?.role === role);
       if (assigned && !used.has(assigned)) {
         assignments[role] = assigned;
         used.add(assigned);
@@ -148,7 +150,7 @@ export default function PianoRoll({ pkg, transport, playbackState, chordNotes, d
       track: tracks.find((item) => item.id === "drums")!, focusTrack: "drums" as const,
     }] : []),
   ] : [];
-  const focusedRole = focus === "drums" ? "drums" : workflow?.content[focus as MelodicTrackId]?.role;
+  const focusedRole = focus === "drums" ? "drums" : workflowTracks[melodicTrackIds.indexOf(focus as MelodicTrackId)]?.role;
   const performQuickAction = (role: ActionableRole, action: TrackAction) => {
     const key = `${focus}:${role}:${action}`;
     if (action === "rebuild" && quickConfirmation !== key) {

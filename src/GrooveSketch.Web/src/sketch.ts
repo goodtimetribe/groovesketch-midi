@@ -2,12 +2,13 @@ import { api } from "./api";
 import { arrangeDrums, type DrumPattern } from "./drumPatterns";
 import { melodySeed } from "./melodySeed";
 import { generatePad } from "./padGenerator";
-import { readChordNotes, type MelodicContent } from "./trackView";
+import { readChordNotes } from "./trackView";
+import type { TrackDocuments } from "./trackDocuments";
 import type { GenerationPackage, NoteData } from "./types";
 
 export interface Sketch {
   pkg: GenerationPackage;
-  tracks: MelodicContent;
+  tracks: TrackDocuments;
   chordNotes: NoteData[];
   drumNotes: NoteData[];
   patternId: string;
@@ -45,11 +46,11 @@ export async function createSketch(pkg: GenerationPackage, pattern: DrumPattern)
   if (!drumNotes.length) throw new Error("The selected drum pattern produced no notes.");
   return {
     pkg, chordNotes, drumNotes, patternId: pattern.id,
-    tracks: {
-      synth1: { role: "bass", notes: pkg.notes },
-      synth2: { role: "chords", notes: chordNotes },
-      midi1: { role: "lead", notes: melody },
-      midi2: { role: "pad", notes: pad },
-    },
+    tracks: [
+      { id: "track-bass", name: "Bass", role: "bass", notes: pkg.notes },
+      { id: "track-chords", name: "Chords", role: "chords", notes: chordNotes },
+      { id: "track-lead", name: "Lead", role: "lead", notes: melody },
+      { id: "track-pad", name: "Pad", role: "pad", notes: pad },
+    ],
   };
 }

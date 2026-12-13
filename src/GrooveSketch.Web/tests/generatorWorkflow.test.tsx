@@ -289,7 +289,7 @@ it("routes Midi1 and Midi2 independently, rejects collisions, and keeps profile 
 
   await act(async () => button("Update Profile").click());
   const saved = JSON.parse(localStorage.getItem("bassline-routing-profiles")!);
-  expect(saved.version).toBe(3);
+  expect(saved.version).toBe(4);
   expect(saved.profiles[0]).not.toHaveProperty("midi1Routing");
   expect(saved.profiles[0]).not.toHaveProperty("midi2Routing");
 

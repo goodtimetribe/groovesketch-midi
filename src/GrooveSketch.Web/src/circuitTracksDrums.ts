@@ -1,7 +1,7 @@
 import type { NoteData } from "./types";
 import { chunk, variableLength } from "./midiFile";
 
-const circuitTracksDrumNotes: Record<number, number> = {
+export const circuitTracksDrumNotes: Readonly<Record<number, number>> = {
   36: 60,
   38: 62,
   42: 64,

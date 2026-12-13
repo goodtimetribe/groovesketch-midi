@@ -76,6 +76,27 @@ afterEach(() => {
 });
 
 describe("preview transport", () => {
+  it("routes same-role documents independently through the hardware compatibility adapter", async () => {
+    const output = new MidiOutputMock();
+    const device = output as unknown as MIDIOutput;
+    const note = { note: "C4", midiNote: 60, startBeat: 0, durationBeats: 1, velocity: 100 };
+    const transport = new PlaybackTransport(() => {});
+    transport.loadTracks(pkg, [], [
+      { id: "bass-a", name: "Bass A", role: "bass", notes: [note] },
+      { id: "bass-b", name: "Bass B", role: "bass", notes: [note] },
+    ]);
+    transport.setTrackDocumentRoutings({
+      "bass-a": { output: device, channel: 4 },
+      "bass-b": { output: device, channel: 5 },
+    });
+    await transport.play();
+    expect(output.send.mock.calls.map((call) => call[0]))
+      .toContainEqual([0x94, 60, 100]);
+    expect(output.send.mock.calls.map((call) => call[0]))
+      .toContainEqual([0x95, 60, 100]);
+    transport.dispose();
+  });
+
   it("plays generated pad notes through the focused track's browser sound", async () => {
     const chordNotes = [60, 64, 67].map((midiNote) =>
       ({ note: "", midiNote, startBeat: 0, durationBeats: 4, velocity: 90 }));
