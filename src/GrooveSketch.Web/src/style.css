@@ -3,6 +3,7 @@
 body { margin: 0; }
 button, input, select, textarea { font: inherit; }
 button, select, input, textarea { border: 1px solid #3c4a60; border-radius: 7px; color: #e6ecf5; background: #1c2534; }
+input[aria-invalid="true"] { border-color: #e88989; }
 button { cursor: pointer; padding: 9px 13px; font-weight: 600; }
 button:hover:not(:disabled) { border-color: #69d7b6; }
 button:disabled { opacity: .5; cursor: not-allowed; }

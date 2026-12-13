@@ -1,9 +1,10 @@
 import type { GenerationPackage, NoteData } from "./types";
-import { MidiInstrument, sendProgramChange } from "./midi";
+import { MidiInstrument, sendControlChange, sendProgramChange } from "./midi";
 import { drumTrackForNote, hardwareTrackIds, hardwareTracks, melodicTrackIds, type DrumTrackId, type HardwareTrackId, type MelodicTrackId } from "./hardwareTracks";
 import { defaultHardwarePatches, isHardwarePatch, type HardwarePatch } from "./hardwarePatches";
 import { browserSounds, defaultTrackSounds, type BrowserSound, type BrowserSoundId } from "./trackSounds";
 import { resolveLegacyTrackRoute, type ResolvedTrackRoute } from "./midiDeviceProfiles";
+import { rc500RhythmKitCcValue, type Rc500RhythmControl } from "./rc500RhythmKit";
 import { validateTrackDocuments, type TrackDocuments } from "./trackDocuments";
 
 export type PlaybackState = "stopped" | "playing" | "paused";
@@ -92,6 +93,7 @@ export class PlaybackTransport {
   private timer: ReturnType<typeof setInterval> | null = null;
   private revision = 0;
   private volume = 75;
+  private rc500RhythmKit: Rc500RhythmControl | null = null;
   private routes: Record<TrackId, TrackRouting> = {
     synth1: { output: null, channel: hardwareTracks.synth1.defaultChannel, noteMap: undefined },
     synth2: { output: null, channel: hardwareTracks.synth2.defaultChannel, noteMap: undefined },
@@ -312,6 +314,14 @@ export class PlaybackTransport {
     if (this.state === "playing") this.trySendPatch(track);
   }
 
+  setRc500RhythmKit(control: Rc500RhythmControl | null) {
+    this.rc500RhythmKit = control;
+    if (this.state === "playing" && control) {
+      try { this.sendRc500RhythmKit(control); }
+      catch { this.onError("RC-500 rhythm kit control failed. Check the control output and channel."); }
+    }
+  }
+
   private sendPatch(track: MelodicTrackId) {
     const patch = this.patches[track];
     const { output, channel } = this.routes[track];
@@ -396,6 +406,7 @@ export class PlaybackTransport {
     }
     for (const id of drumTrackIds) this.instruments[id] = this.instruments.drum1;
     for (const id of melodicTrackIds) if (this.instruments[id]) this.sendPatch(id);
+    if (this.rc500RhythmKit) this.sendRc500RhythmKit(this.rc500RhythmKit);
     this.startedAt = this.context.currentTime;
     this.nextNote = 0;
     this.nextCycle = 0;
@@ -404,9 +415,14 @@ export class PlaybackTransport {
       const remaining = (note.startBeat + note.durationBeats) * this.secondsPerBeat - this.offset;
       if (remaining > 0 && !this.mutedTracks.has(track)) this.instruments[track]!.play(this.playbackNote(track, note), this.startedAt, remaining);
     }
+
     this.setState("playing");
     this.timer = setInterval(() => this.schedule(), 25);
     this.schedule();
+  }
+
+  private sendRc500RhythmKit(control: Rc500RhythmControl) {
+    sendControlChange(control.output, control.channel, control.controller, rc500RhythmKitCcValue(control.kit));
   }
 
   pause() {

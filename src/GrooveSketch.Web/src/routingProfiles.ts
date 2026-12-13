@@ -1,4 +1,5 @@
 import { hardwareTracks } from "./hardwareTracks";
+import { defaultRc500RhythmSettings, type Rc500RhythmSettings, validateRc500RhythmSettings } from "./rc500RhythmKit";
 
 export type RoutingDestination =
   | { kind: "browser" }
@@ -18,6 +19,7 @@ export interface RoutingProfile {
   routing: Routing;
   chordRouting: Routing;
   drumRouting: Routing;
+  rc500?: Rc500RhythmSettings;
 }
 
 export interface RoutingProfiles {
@@ -31,6 +33,7 @@ export const routingProfilesKey = "bassline-routing-profiles";
 const browser = (): Routing => ({ destination: { kind: "browser" }, channel: hardwareTracks.synth1.defaultChannel, instrument: "bass" });
 const chordBrowser = (): Routing => ({ ...browser(), channel: hardwareTracks.synth2.defaultChannel });
 const drumBrowser = (): Routing => ({ ...browser(), channel: hardwareTracks.drum1.defaultChannel });
+const rc500 = (): Rc500RhythmSettings => defaultRc500RhythmSettings();
 const midi = (channel: number, nameContains?: string, deviceProfileId?: string, targetId?: string): Routing => ({
   destination: { kind: "midi", deviceId: null, deviceName: null, ...(nameContains ? { nameContains } : {}) },
   channel, instrument: "bass", deviceProfileId: deviceProfileId ?? null, targetId: targetId ?? null,
@@ -40,11 +43,11 @@ export function defaultRoutingProfiles(): RoutingProfiles {
   return {
     version: 4, activeId: "browser",
     profiles: [
-      { id: "browser", name: "Browser Preview", routing: browser(), chordRouting: chordBrowser(), drumRouting: drumBrowser() },
-      { id: "circuit-1", name: "Circuit Tracks Synth 1", routing: midi(0, "Circuit Tracks", "circuit-tracks", "synth1"), chordRouting: chordBrowser(), drumRouting: drumBrowser() },
-      { id: "circuit-2", name: "Circuit Tracks Synth 2", routing: midi(1, "Circuit Tracks", "circuit-tracks", "synth2"), chordRouting: chordBrowser(), drumRouting: drumBrowser() },
-      { id: "midi-3", name: "External MIDI Channel 3", routing: midi(2), chordRouting: chordBrowser(), drumRouting: drumBrowser() },
-      { id: "midi-4", name: "External MIDI Channel 4", routing: midi(3), chordRouting: chordBrowser(), drumRouting: drumBrowser() },
+      { id: "browser", name: "Browser Preview", routing: browser(), chordRouting: chordBrowser(), drumRouting: drumBrowser(), rc500: rc500() },
+      { id: "circuit-1", name: "Circuit Tracks Synth 1", routing: midi(0, "Circuit Tracks", "circuit-tracks", "synth1"), chordRouting: chordBrowser(), drumRouting: drumBrowser(), rc500: rc500() },
+      { id: "circuit-2", name: "Circuit Tracks Synth 2", routing: midi(1, "Circuit Tracks", "circuit-tracks", "synth2"), chordRouting: chordBrowser(), drumRouting: drumBrowser(), rc500: rc500() },
+      { id: "midi-3", name: "External MIDI Channel 3", routing: midi(2), chordRouting: chordBrowser(), drumRouting: drumBrowser(), rc500: rc500() },
+      { id: "midi-4", name: "External MIDI Channel 4", routing: midi(3), chordRouting: chordBrowser(), drumRouting: drumBrowser(), rc500: rc500() },
     ],
   };
 }
@@ -75,7 +78,20 @@ function isChordProfile(value: unknown): value is Omit<RoutingProfile, "drumRout
 }
 
 function isProfile(value: unknown): value is RoutingProfile {
-  return isChordProfile(value) && "drumRouting" in value && isRouting(value.drumRouting);
+  if (!isChordProfile(value) || !("drumRouting" in value) || !isRouting(value.drumRouting)) return false;
+  const profile = value as Partial<RoutingProfile>;
+  return profile.rc500 === undefined || !!profile.rc500 && isRc500RhythmSettings(profile.rc500);
+}
+
+function isRc500RhythmSettings(value: unknown): value is Rc500RhythmSettings {
+  if (!value || typeof value !== "object") return false;
+  const settings = value as Partial<Rc500RhythmSettings>;
+  try {
+    validateRc500RhythmSettings(settings as Rc500RhythmSettings);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function loadRoutingProfiles(storage: Storage): RoutingProfiles {

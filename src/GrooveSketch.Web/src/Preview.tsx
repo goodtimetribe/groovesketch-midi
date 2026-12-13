@@ -7,11 +7,15 @@ import { createCircuitTracksDrumMidi } from "./circuitTracksDrums";
 import { arrangeDrums, drumPatterns } from "./drumPatterns";
 import { hardwareTracks, melodicTrackIds, type MelodicTrackId } from "./hardwareTracks";
 import { defaultHardwarePatches, isHardwarePatch, type HardwarePatch, type HardwarePatches } from "./hardwarePatches";
-import { MidiDevices } from "./midi";
+import { MidiDevices, sendControlChange } from "./midi";
 import { melodySeed } from "./melodySeed";
 import { generatePad } from "./padGenerator";
 import { PlaybackTransport, type PlaybackState } from "./playback";
 import { resolveConfiguredTrackRoute } from "./midiDeviceProfiles";
+import {
+  defaultRc500RhythmSettings, rc500RhythmKitControl, rc500RhythmKits, validateRc500RhythmSettings,
+  type Rc500RhythmSettings,
+} from "./rc500RhythmKit";
 import { validateMelodyNotes, type Sketch } from "./sketch";
 import { readChordNotes } from "./trackView";
 import { legacyContentFromTrackDocuments, legacyNotesFromTrackDocuments, type TrackDocuments } from "./trackDocuments";
@@ -101,8 +105,16 @@ const Preview = forwardRef<PreviewHandle, {
   const [routing, setRouting] = useState<Routing>(() => initialProfile?.routing ?? defaultRoutingProfiles().profiles[0].routing);
   const [chordRouting, setChordRouting] = useState<Routing>(() => initialProfile?.chordRouting ?? defaultRoutingProfiles().profiles[0].chordRouting);
   const [drumRouting, setDrumRouting] = useState<Routing>(() => initialProfile?.drumRouting ?? defaultRoutingProfiles().profiles[0].drumRouting);
+  const [rc500Settings, setRc500Settings] = useState<Rc500RhythmSettings>(() =>
+    initialProfile?.rc500 ?? defaultRc500RhythmSettings());
   const [midi1Routing, setMidi1Routing] = useState<Routing>(() => ({ destination: { kind: "browser" }, channel: hardwareTracks.midi1.defaultChannel, instrument: "bass" }));
   const [midi2Routing, setMidi2Routing] = useState<Routing>(() => ({ destination: { kind: "browser" }, channel: hardwareTracks.midi2.defaultChannel, instrument: "bass" }));
+  const [ccOutputId, setCcOutputId] = useState("");
+  const [ccChannel, setCcChannel] = useState(8);
+  const [ccNumber, setCcNumber] = useState(20);
+  const [ccValue, setCcValue] = useState(0);
+  const [ccError, setCcError] = useState("");
+  const [ccStatus, setCcStatus] = useState("");
   const [localPatternId, setLocalPatternId] = useState("");
   const patternId = patternSelection?.id ?? localPatternId;
   const setPatternId = patternSelection?.onChange ?? setLocalPatternId;
@@ -179,6 +191,22 @@ const Preview = forwardRef<PreviewHandle, {
   const midi1Unavailable = midi1Routing.destination.kind === "midi" && !midi1Output;
   const midi2Output = resolveOutput(midi2Routing.destination, outputs);
   const midi2Unavailable = midi2Routing.destination.kind === "midi" && !midi2Output;
+  const rc500ControlOutput = resolveOutput(rc500Settings.destination, outputs);
+  const rc500RouteActive = drumRouting.deviceProfileId === "rc-500"
+    || drumOutput?.name?.toLowerCase().includes("rc-500") === true;
+  const rc500SettingsError = useMemo(() => {
+    try {
+      validateRc500RhythmSettings(rc500Settings);
+      return "";
+    } catch (e) {
+      return e instanceof Error ? e.message : "RC-500 rhythm kit settings are invalid.";
+    }
+  }, [rc500Settings]);
+  const rc500Control = useMemo(() => {
+    if (!rc500RouteActive || rc500SettingsError) return null;
+    return rc500RhythmKitControl(rc500Settings, rc500ControlOutput);
+  }, [rc500ControlOutput, rc500RouteActive, rc500Settings, rc500SettingsError]);
+  const rc500ControlUnavailable = rc500RouteActive && (!rc500ControlOutput || !!rc500SettingsError);
   const routes = [{ output, channel: routing.channel }, { output: chordOutput, channel: chordRouting.channel },
     { output: drumOutput, channel: drumRouting.channel }, { output: midi1Output, channel: midi1Routing.channel },
     { output: midi2Output, channel: midi2Routing.channel }];
@@ -277,6 +305,9 @@ const Preview = forwardRef<PreviewHandle, {
       drums: resolveConfiguredTrackRoute("drum1", drumOutput, drumRouting.channel, drumRouting.deviceProfileId, drumRouting.targetId),
     });
   }, [transport, tracks, output, chordOutput, drumOutput, midi1Output, midi2Output, routing.channel, chordRouting.channel, drumRouting.channel, midi1Routing.channel, midi2Routing.channel, unavailable, chordUnavailable, drumUnavailable, midi1Unavailable, midi2Unavailable, collision]);
+  useEffect(() => {
+    transport.setRc500RhythmKit(rc500Control);
+  }, [transport, rc500Control]);
 
   const persist = (next: RoutingProfiles) => {
     setProfiles(next);
@@ -293,6 +324,7 @@ const Preview = forwardRef<PreviewHandle, {
     setRouting(profile.routing);
     setChordRouting(profile.chordRouting);
     setDrumRouting(profile.drumRouting);
+    setRc500Settings(profile.rc500 ?? defaultRc500RhythmSettings());
     setProfileName(profile.name);
     setError("");
     persist({ ...profiles, activeId: id });
@@ -301,7 +333,7 @@ const Preview = forwardRef<PreviewHandle, {
     try {
       const id = update ? profiles.activeId : crypto.randomUUID();
       if (!id) throw new Error("Select a profile to update.");
-      const next = putProfile(profiles, { id, name: profileName, routing, chordRouting, drumRouting });
+      const next = putProfile(profiles, { id, name: profileName, routing, chordRouting, drumRouting, rc500: rc500Settings });
       persist(next);
       setProfileName(next.profiles.find((p) => p.id === id)!.name);
     } catch (e) {
@@ -315,6 +347,7 @@ const Preview = forwardRef<PreviewHandle, {
     setRouting(selected?.routing ?? defaultRoutingProfiles().profiles[0].routing);
     setChordRouting(selected?.chordRouting ?? defaultRoutingProfiles().profiles[0].chordRouting);
     setDrumRouting(selected?.drumRouting ?? defaultRoutingProfiles().profiles[0].drumRouting);
+    setRc500Settings(selected?.rc500 ?? defaultRc500RhythmSettings());
     setProfileName(selected?.name ?? "");
     setError("");
     persist(next);
@@ -326,6 +359,26 @@ const Preview = forwardRef<PreviewHandle, {
       ? { kind: "midi", deviceId: device.id, deviceName: device.name || null }
       : { kind: "browser" } }));
     setError("");
+  };
+  const changeRc500Output = (id: string) => {
+    const device = outputs.find((item) => item.id === id);
+    setRc500Settings((old) => ({
+      ...old,
+      destination: device
+        ? { kind: "midi", deviceId: device.id, deviceName: device.name || null }
+        : { kind: "browser" },
+    }));
+  };
+  const sendCc = () => {
+    const selected = outputs.find((device) => device.id === ccOutputId) ?? null;
+    try {
+      sendControlChange(selected, ccChannel, ccNumber, ccValue);
+      setCcError("");
+      setCcStatus(`Sent CC${ccNumber} = ${ccValue} on channel ${ccChannel} to ${selected!.name || "Unnamed MIDI output"}`);
+    } catch (e) {
+      setCcStatus("");
+      setCcError(e instanceof Error ? e.message : "MIDI Control Change could not be sent.");
+    }
   };
   const changeVolume = (value: number) => {
     setVolume(value);
@@ -408,7 +461,8 @@ const Preview = forwardRef<PreviewHandle, {
     });
   };
   const start = (restart: boolean) => {
-    if (unavailable || chordUnavailable || drumUnavailable || midi1Unavailable || midi2Unavailable || collision || !readyChords || readyChords.error) {
+    if (unavailable || chordUnavailable || drumUnavailable || midi1Unavailable || midi2Unavailable
+      || collision || rc500ControlUnavailable || !readyChords || readyChords.error) {
       setError("Playback is not ready. Check chord loading and track routing.");
       return;
     }
@@ -461,10 +515,10 @@ const Preview = forwardRef<PreviewHandle, {
   const transportControls = <div className="transport transport-dock" role="group" aria-label="Playback controls">
       <div className="transport-title"><p className="eyebrow">PREVIEW TRANSPORT</p><h2>Listen</h2></div>
       <div className="transport-buttons">
-        <button type="button" className="primary" onClick={() => start(false)} disabled={disabled || unavailable || chordUnavailable || drumUnavailable || midi1Unavailable || midi2Unavailable || collision || !readyChords || !!readyChords.error || state === "playing" || (!Object.values(tracks).some((track) => track.notes.length) && !drumNotes.length)}>Play</button>
+        <button type="button" className="primary" onClick={() => start(false)} disabled={disabled || unavailable || chordUnavailable || drumUnavailable || midi1Unavailable || midi2Unavailable || rc500ControlUnavailable || collision || !readyChords || !!readyChords.error || state === "playing" || (!Object.values(tracks).some((track) => track.notes.length) && !drumNotes.length)}>Play</button>
         <button type="button" onClick={() => transport.pause()} disabled={disabled || state !== "playing"}>Pause</button>
         <button type="button" onClick={() => transport.stop()}>Stop</button>
-        <button type="button" onClick={() => start(true)} disabled={disabled || unavailable || chordUnavailable || drumUnavailable || midi1Unavailable || midi2Unavailable || collision || !readyChords || !!readyChords.error || (!Object.values(tracks).some((track) => track.notes.length) && !drumNotes.length)}>Restart</button>
+        <button type="button" onClick={() => start(true)} disabled={disabled || unavailable || chordUnavailable || drumUnavailable || midi1Unavailable || midi2Unavailable || rc500ControlUnavailable || collision || !readyChords || !!readyChords.error || (!Object.values(tracks).some((track) => track.notes.length) && !drumNotes.length)}>Restart</button>
         <button type="button" aria-pressed={looping} aria-label={looping ? "Loop Enabled" : "Loop"} onClick={() => {
           transport.setLoop(!looping);
           setLooping(!looping);
@@ -554,6 +608,69 @@ const Preview = forwardRef<PreviewHandle, {
       </fieldset>)}
     </div>
     <p className="hint">Bass and Chords routing control Synth1 and Synth2 respectively. Midi1 and Midi2 routing is temporary and is not saved in profiles.</p>
+    </details>
+    {rc500RouteActive && <details className="rc500-rhythm-kit"><summary>RC-500 Rhythm Kit</summary>
+      <label>Rhythm Kit
+        <select aria-label="RC-500 Rhythm Kit" value={rc500Settings.kit}
+          onChange={(event) => setRc500Settings((old) => ({ ...old, kit: event.target.value as Rc500RhythmSettings["kit"] }))}>
+          {rc500RhythmKits.map((kit) => <option key={kit.id} value={kit.id}>{kit.name}</option>)}
+        </select>
+      </label>
+      <div className="parameter-grid">
+        <label>Control Output
+          <select aria-label="RC-500 control output" value={rc500ControlOutput?.id ?? ""}
+            onChange={(event) => changeRc500Output(event.target.value)}>
+            <option value="">Select an output</option>
+            {outputs.map((device) => <option key={device.id} value={device.id}>{device.name || "Unnamed MIDI output"}</option>)}
+          </select>
+        </label>
+        <label>Control Channel
+          <input aria-label="RC-500 control channel" type="number" min="1" max="16" step="1" value={rc500Settings.controlChannel}
+            aria-invalid={!!rc500SettingsError && /channel/.test(rc500SettingsError)}
+            onChange={(event) => setRc500Settings((old) => ({ ...old, controlChannel: Number(event.target.value) }))} />
+        </label>
+        <label>KIT ASSIGN CC
+          <input aria-label="RC-500 KIT ASSIGN CC" type="number" min="1" max="127" step="1" value={rc500Settings.kitControlCc}
+            aria-invalid={!!rc500SettingsError && /CC/.test(rc500SettingsError)}
+            onChange={(event) => setRc500Settings((old) => ({ ...old, kitControlCc: Number(event.target.value) }))} />
+        </label>
+      </div>
+      {rc500SettingsError && <p className="warning" role="alert">{rc500SettingsError}</p>}
+      {rc500ControlUnavailable && !rc500SettingsError && <p className="warning" role="status">RC-500 control output unavailable. Connect the device and refresh, or select an output.</p>}
+      <p className="hint">Configure the RC-500 memory: ASSIGN ON, SOURCE = this CC, TARGET = KIT, TARGET MIN = Studio, TARGET MAX = 808+909. RX CTL CH must match this Control Channel. ASSIGN settings are memory-specific and are not configured by GrooveSketch.</p>
+    </details>}
+    <details className="midi-cc-test"><summary>MIDI CC Test</summary>
+      <div className="parameter-grid">
+        <label>MIDI Output
+          <select aria-label="MIDI CC test output" value={ccOutputId} onChange={(event) => {
+            setCcOutputId(event.target.value);
+            setCcError("");
+            setCcStatus("");
+          }}>
+            <option value="">Select an output</option>
+            {outputs.map((device) => <option key={device.id} value={device.id}>{device.name || "Unnamed MIDI output"}</option>)}
+          </select>
+        </label>
+        <label>Channel
+          <input aria-label="MIDI CC test channel" type="number" min="1" max="16" step="1" value={ccChannel}
+            aria-invalid={ccChannel < 1 || ccChannel > 16 || !Number.isInteger(ccChannel)}
+            onChange={(event) => setCcChannel(Number(event.target.value))} />
+        </label>
+        <label>CC Number
+          <input aria-label="MIDI CC test number" type="number" min="0" max="127" step="1" value={ccNumber}
+            aria-invalid={ccNumber < 0 || ccNumber > 127 || !Number.isInteger(ccNumber)}
+            onChange={(event) => setCcNumber(Number(event.target.value))} />
+        </label>
+        <label>CC Value
+          <input aria-label="MIDI CC test value" type="number" min="0" max="127" step="1" value={ccValue}
+            aria-invalid={ccValue < 0 || ccValue > 127 || !Number.isInteger(ccValue)}
+            onChange={(event) => setCcValue(Number(event.target.value))} />
+        </label>
+      </div>
+      <button type="button" onClick={sendCc}>Send CC</button>
+      {ccError && <p className="warning" role="alert">{ccError}</p>}
+      {ccStatus && <p className="notice" role="status">{ccStatus}</p>}
+      <p className="hint">Diagnostic only. Configure the receiving device's control channel and assignment separately.</p>
     </details>
     {unavailable && <p className="warning" role="status">Bass MIDI output unavailable or ambiguous. Connect the device and refresh, or select an output.</p>}
     {chordUnavailable && <p className="warning" role="status">Chords MIDI output unavailable or ambiguous. Connect the device and refresh, or select an output.</p>}

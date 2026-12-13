@@ -3,6 +3,7 @@ import {
   defaultRoutingProfiles, deleteProfile, loadRoutingProfiles, putProfile, resolveOutput,
   routingProfilesKey, saveRoutingProfiles, type RoutingProfile,
 } from "../src/routingProfiles";
+import { defaultRc500RhythmSettings } from "../src/rc500RhythmKit";
 
 class MemoryStorage implements Storage {
   private items = new Map<string, string>();
@@ -108,5 +109,22 @@ describe("routing profiles", () => {
     expect(resolveOutput(saved, [first, second])).toBe(second);
     expect(resolveOutput(saved, [first])).toBe(first);
     expect(resolveOutput(saved, [])).toBeNull();
+  });
+
+  it("persists RC-500 performance settings while loading older profiles without them", () => {
+    const storage = new MemoryStorage();
+    const initial = defaultRoutingProfiles();
+    const updated = putProfile(initial, {
+      ...initial.profiles[0],
+      rc500: { ...defaultRc500RhythmSettings(), kit: "cajon", controlChannel: 7, kitControlCc: 21 },
+    });
+    saveRoutingProfiles(storage, updated);
+    expect(loadRoutingProfiles(storage).profiles[0].rc500).toMatchObject({
+      kit: "cajon", controlChannel: 7, kitControlCc: 21,
+    });
+    const old = JSON.parse(JSON.stringify(updated));
+    delete old.profiles[0].rc500;
+    storage.setItem(routingProfilesKey, JSON.stringify(old));
+    expect(loadRoutingProfiles(storage).profiles[0].rc500).toBeUndefined();
   });
 });
