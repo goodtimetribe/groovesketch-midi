@@ -50,6 +50,22 @@ export function sendProgramChange(output: MIDIOutput, channel: number, program: 
   output.send([0xc0 | channel, program]);
 }
 
+export function createControlChangeMessage(channel: number, controller: number, value: number): [number, number, number] {
+  if (!Number.isInteger(channel) || channel < 1 || channel > 16)
+    throw new RangeError("MIDI channel must be between 1 and 16.");
+  if (!Number.isInteger(controller) || controller < 0 || controller > 127)
+    throw new RangeError("MIDI CC number must be between 0 and 127.");
+  if (!Number.isInteger(value) || value < 0 || value > 127)
+    throw new RangeError("MIDI CC value must be between 0 and 127.");
+  return [0xb0 | (channel - 1), controller, value];
+}
+
+export function sendControlChange(output: MIDIOutput | null, channel: number, controller: number, value: number): void {
+  if (!output) throw new Error("MIDI output unavailable. Refresh devices and select an output.");
+  if (output.state !== "connected") throw new Error("MIDI output disconnected. Refresh devices and select an output.");
+  output.send(createControlChangeMessage(channel, controller, value));
+}
+
 export class MidiInstrument implements PreviewInstrument {
   private pitches = new Map<number, Set<number>>();
 

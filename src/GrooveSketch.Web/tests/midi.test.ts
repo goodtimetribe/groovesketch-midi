@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MidiDevices } from "../src/midi";
+import { createControlChangeMessage, MidiDevices, sendControlChange } from "../src/midi";
 
 class Access extends EventTarget {
   outputs = new Map<string, { id: string; state: string }>();
@@ -28,6 +28,54 @@ describe("MIDI device discovery", () => {
     devices.dispose();
     access.dispatchEvent(new Event("statechange"));
     expect(changes).toHaveBeenCalledTimes(3);
+  });
+
+  describe("MIDI Control Change diagnostics", () => {
+    it.each([
+      [1, [0xb0, 20, 0]],
+      [16, [0xbf, 20, 127]],
+    ])("creates the correct status byte for channel %s", (channel, expected) => {
+      expect(createControlChangeMessage(channel, 20, channel === 1 ? 0 : 127)).toEqual(expected);
+    });
+
+    it("creates the RC-500 experiment messages without encoding device behavior", () => {
+      expect(createControlChangeMessage(8, 20, 0)).toEqual([0xb7, 20, 0]);
+      expect(createControlChangeMessage(8, 20, 127)).toEqual([0xb7, 20, 127]);
+    });
+
+    it("accepts minimum and maximum valid controller and value fields", () => {
+      expect(createControlChangeMessage(1, 0, 0)).toEqual([0xb0, 0, 0]);
+      expect(createControlChangeMessage(16, 127, 127)).toEqual([0xbf, 127, 127]);
+    });
+
+    it.each([
+      [0, 20, 0, "channel"],
+      [17, 20, 0, "channel"],
+      [8.5, 20, 0, "channel"],
+      [8, -1, 0, "CC number"],
+      [8, 128, 0, "CC number"],
+      [8, 20.5, 0, "CC number"],
+      [8, 20, -1, "CC value"],
+      [8, 20, 128, "CC value"],
+      [8, 20, 0.5, "CC value"],
+    ])("rejects invalid %s input", (channel, controller, value) => {
+      expect(() => createControlChangeMessage(channel, controller, value)).toThrow();
+    });
+
+    it("sends a validated message through a connected output", () => {
+      const output = { state: "connected", send: vi.fn() } as unknown as MIDIOutput;
+      sendControlChange(output, 8, 20, 127);
+      expect(output.send).toHaveBeenCalledWith([0xb7, 20, 127]);
+    });
+
+    it("reports unavailable outputs without sending or touching note state", () => {
+      const note = { midiNote: 60, velocity: 100, startBeat: 0, durationBeats: 1 };
+      expect(() => sendControlChange(null, 8, 20, 127)).toThrow(/unavailable/);
+      expect(note).toEqual({ midiNote: 60, velocity: 100, startBeat: 0, durationBeats: 1 });
+      const output = { state: "disconnected", send: vi.fn() } as unknown as MIDIOutput;
+      expect(() => sendControlChange(output, 8, 20, 127)).toThrow(/disconnected/);
+      expect(output.send).not.toHaveBeenCalled();
+    });
   });
 
   it("reports unsupported browsers and denied permission", async () => {

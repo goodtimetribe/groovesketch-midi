@@ -76,6 +76,45 @@ afterEach(() => {
 });
 
 describe("preview transport", () => {
+  it("sends the configured RC-500 kit CC before rhythm notes without changing note routing", async () => {
+    const output = new MidiOutputMock();
+    output.name = "BOSS RC-500";
+    const device = output as unknown as MIDIOutput;
+    const rhythmNote = { note: "C2", midiNote: 36, startBeat: 0, durationBeats: 1, velocity: 100 };
+    const originalNote = structuredClone(rhythmNote);
+    const transport = new PlaybackTransport(() => {});
+    transport.load(pkg, [], [rhythmNote]);
+    transport.setTrackRoutings({
+      synth1: { output: null, channel: 0 }, synth2: { output: null, channel: 1 },
+      drum1: { output: device, channel: 6 },
+    });
+    transport.setRc500RhythmKit({ output: device, channel: 8, controller: 20, kit: "808-and-909" });
+    await transport.play();
+    const kitIndex = output.send.mock.calls.findIndex((call) =>
+      call[0][0] === 0xb7 && call[0][1] === 20 && call[0][2] === 125);
+    const noteIndex = output.send.mock.calls.findIndex((call) => call[0][0] === 0x96 && call[0][1] === 36);
+    expect(kitIndex).toBeGreaterThanOrEqual(0);
+    expect(noteIndex).toBeGreaterThan(kitIndex);
+    expect(output.send.mock.calls[kitIndex][0]).toEqual([0xb7, 20, 125]);
+    expect(output.send.mock.calls[noteIndex][0]).toEqual([0x96, 36, 100]);
+    expect(rhythmNote).toEqual(originalNote);
+    transport.dispose();
+  });
+
+  it("sends a live kit change without restarting playback", async () => {
+    const output = new MidiOutputMock();
+    const device = output as unknown as MIDIOutput;
+    const transport = new PlaybackTransport(() => {});
+    transport.load(pkg, [], []);
+    transport.setRc500RhythmKit({ output: device, channel: 8, controller: 20, kit: "studio" });
+    await transport.play();
+    output.send.mockClear();
+    transport.setRc500RhythmKit({ output: device, channel: 8, controller: 20, kit: "rock" });
+    expect(output.send.mock.calls).toEqual([[[0xb7, 20, 34]]]);
+    expect(transport.state).toBe("playing");
+    transport.dispose();
+  });
+
   it("routes same-role documents independently through the hardware compatibility adapter", async () => {
     const output = new MidiOutputMock();
     const device = output as unknown as MIDIOutput;
