@@ -8,6 +8,8 @@ export interface Routing {
   destination: RoutingDestination;
   channel: number;
   instrument: "bass";
+  deviceProfileId?: string | null;
+  targetId?: string | null;
 }
 
 export interface RoutingProfile {
@@ -19,7 +21,7 @@ export interface RoutingProfile {
 }
 
 export interface RoutingProfiles {
-  version: 3;
+  version: 4;
   activeId: string | null;
   profiles: RoutingProfile[];
 }
@@ -29,18 +31,18 @@ export const routingProfilesKey = "bassline-routing-profiles";
 const browser = (): Routing => ({ destination: { kind: "browser" }, channel: hardwareTracks.synth1.defaultChannel, instrument: "bass" });
 const chordBrowser = (): Routing => ({ ...browser(), channel: hardwareTracks.synth2.defaultChannel });
 const drumBrowser = (): Routing => ({ ...browser(), channel: hardwareTracks.drum1.defaultChannel });
-const midi = (channel: number, nameContains?: string): Routing => ({
+const midi = (channel: number, nameContains?: string, deviceProfileId?: string, targetId?: string): Routing => ({
   destination: { kind: "midi", deviceId: null, deviceName: null, ...(nameContains ? { nameContains } : {}) },
-  channel, instrument: "bass",
+  channel, instrument: "bass", deviceProfileId: deviceProfileId ?? null, targetId: targetId ?? null,
 });
 
 export function defaultRoutingProfiles(): RoutingProfiles {
   return {
-    version: 3, activeId: "browser",
+    version: 4, activeId: "browser",
     profiles: [
       { id: "browser", name: "Browser Preview", routing: browser(), chordRouting: chordBrowser(), drumRouting: drumBrowser() },
-      { id: "circuit-1", name: "Circuit Tracks Synth 1", routing: midi(0, "Circuit Tracks"), chordRouting: chordBrowser(), drumRouting: drumBrowser() },
-      { id: "circuit-2", name: "Circuit Tracks Synth 2", routing: midi(1, "Circuit Tracks"), chordRouting: chordBrowser(), drumRouting: drumBrowser() },
+      { id: "circuit-1", name: "Circuit Tracks Synth 1", routing: midi(0, "Circuit Tracks", "circuit-tracks", "synth1"), chordRouting: chordBrowser(), drumRouting: drumBrowser() },
+      { id: "circuit-2", name: "Circuit Tracks Synth 2", routing: midi(1, "Circuit Tracks", "circuit-tracks", "synth2"), chordRouting: chordBrowser(), drumRouting: drumBrowser() },
       { id: "midi-3", name: "External MIDI Channel 3", routing: midi(2), chordRouting: chordBrowser(), drumRouting: drumBrowser() },
       { id: "midi-4", name: "External MIDI Channel 4", routing: midi(3), chordRouting: chordBrowser(), drumRouting: drumBrowser() },
     ],
@@ -53,10 +55,12 @@ function isRouting(value: unknown): value is Routing {
   if (typeof r.channel !== "number" || !Number.isInteger(r.channel) || r.channel < 0 || r.channel > 15 || r.instrument !== "bass"
     || !r.destination || typeof r.destination !== "object") return false;
   const d = r.destination;
-  return d.kind === "browser" || (d.kind === "midi"
+  return (r.deviceProfileId === undefined || r.deviceProfileId === null || typeof r.deviceProfileId === "string")
+    && (r.targetId === undefined || r.targetId === null || typeof r.targetId === "string")
+    && (d.kind === "browser" || (d.kind === "midi"
     && (d.deviceId === null || typeof d.deviceId === "string")
     && (d.deviceName === null || typeof d.deviceName === "string")
-    && (d.nameContains === undefined || typeof d.nameContains === "string"));
+    && (d.nameContains === undefined || typeof d.nameContains === "string")));
 }
 
 function isLegacyProfile(value: unknown): value is Omit<RoutingProfile, "chordRouting" | "drumRouting"> {
@@ -80,18 +84,39 @@ export function loadRoutingProfiles(storage: Storage): RoutingProfiles {
   const value: unknown = JSON.parse(saved);
   if (!value || typeof value !== "object") throw new Error("Invalid routing profiles.");
   const data = value as { version?: number; activeId?: unknown; profiles?: unknown };
-  if ((data.version !== 1 && data.version !== 2 && data.version !== 3) || !Array.isArray(data.profiles))
+  if ((data.version !== 1 && data.version !== 2 && data.version !== 3 && data.version !== 4) || !Array.isArray(data.profiles))
     throw new Error("Invalid routing profiles.");
   const profiles: RoutingProfile[] = data.profiles.map((profile: unknown) => {
-    if (data.version === 1 && isLegacyProfile(profile)) return { ...profile, chordRouting: chordBrowser(), drumRouting: drumBrowser() };
-    if (data.version === 2 && isChordProfile(profile)) return { ...profile, drumRouting: drumBrowser() };
-    if (data.version === 3 && isProfile(profile)) return profile;
+    const migrated = data.version === 1 && isLegacyProfile(profile)
+      ? { ...profile, chordRouting: chordBrowser(), drumRouting: drumBrowser() }
+      : data.version === 2 && isChordProfile(profile)
+        ? { ...profile, drumRouting: drumBrowser() }
+        : profile;
+    if ((data.version === 1 || data.version === 2 || data.version === 3) && isProfile(migrated))
+      return migrateKnownDeviceTargets(migrated);
+    if (data.version === 4 && isProfile(migrated)) return migrated;
     throw new Error("Invalid routing profiles.");
   });
   if (new Set(profiles.map((profile) => profile.id)).size !== profiles.length
     || !(data.activeId === null || typeof data.activeId === "string" && profiles.some((p) => p.id === data.activeId)))
     throw new Error("Invalid routing profiles.");
-  return { version: 3, activeId: data.activeId, profiles };
+  return { version: 4, activeId: data.activeId, profiles };
+}
+
+function migrateKnownDeviceTargets(profile: RoutingProfile): RoutingProfile {
+  const migrate = (route: Routing, targetId: string | null): Routing =>
+    route.deviceProfileId || route.targetId || route.destination.kind !== "midi"
+      ? route
+      : [route.destination.nameContains, route.destination.deviceName]
+          .some((value) => value?.toLowerCase().includes("circuit tracks"))
+        ? { ...route, deviceProfileId: "circuit-tracks", targetId }
+        : route;
+  return {
+    ...profile,
+    routing: migrate(profile.routing, "synth1"),
+    chordRouting: migrate(profile.chordRouting, "synth2"),
+    drumRouting: migrate(profile.drumRouting, "drums"),
+  };
 }
 
 export function saveRoutingProfiles(storage: Storage, profiles: RoutingProfiles): void {

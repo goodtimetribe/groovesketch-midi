@@ -1,11 +1,14 @@
 import type { GenerationPackage, NoteData } from "./types";
-import { defaultRoleAssignments, drumTrackForNote, hardwareTracks, melodicTrackIds, type HardwareTrackId, type MelodicTrackId, type MusicalRole, type RgbColor } from "./hardwareTracks";
+import { trackDocumentsFromLegacy, type LegacyMelodicContent, type TrackDocuments } from "./trackDocuments";
+import { defaultRoleAssignments, drumTrackForNote, hardwareTracks, melodicTrackIds, type HardwareTrackId, type MusicalRole, type RgbColor } from "./hardwareTracks";
 
 export type TrackContent = { role: "bass" | "chords" | "lead" | "pad" | null; notes: NoteData[] };
-export type MelodicContent = Record<MelodicTrackId, TrackContent>;
+/** Legacy fixed-key content retained for existing callers and exports. */
+export type MelodicContent = LegacyMelodicContent;
 
 export type TrackViewModel = {
   id: string;
+  trackId?: string;
   name: string;
   visible: boolean;
   notes: NoteData[];
@@ -15,21 +18,27 @@ export type TrackViewModel = {
 
 const drumIndicator = `linear-gradient(to bottom, rgb(${hardwareTracks.drum1.color.join(", ")}) 0 25%, rgb(${hardwareTracks.drum2.color.join(", ")}) 25% 50%, rgb(${hardwareTracks.drum3.color.join(", ")}) 50% 75%, rgb(${hardwareTracks.drum4.color.join(", ")}) 75% 100%)`;
 
-const trackName = (id: MelodicTrackId) =>
+const trackName = (id: HardwareTrackId) =>
   id === "synth1" ? "Synth1" : id === "synth2" ? "Synth2" : id === "midi1" ? "Midi1" : "Midi2";
 const roleName = (role: MusicalRole) =>
   role === "lead" ? "Lead" : role === "bass" ? "Bass" : role === "chords" ? "Chords" : role === "pad" ? "Pad" : role;
 
-export function createTracks(pkg: GenerationPackage, chordNotes: NoteData[], visibility: Record<string, boolean>, drumNotes?: NoteData[], content?: MelodicContent): TrackViewModel[] {
-  if (content) return [
-    ...melodicTrackIds.map((id): TrackViewModel => ({
-      id, name: `${trackName(id)}${content[id].role ? ` • ${roleName(content[id].role)}` : ""}`,
-      kind: "track", hardwareTrackId: id, role: content[id].role ?? "custom",
-      visible: visibility[id] ?? true, notes: content[id].notes, indicator: `rgb(${hardwareTracks[id].color.join(", ")})`,
-    })),
+export function createTracks(pkg: GenerationPackage, chordNotes: NoteData[], visibility: Record<string, boolean>, drumNotes?: NoteData[], content?: TrackDocuments | LegacyMelodicContent): TrackViewModel[] {
+  if (content) {
+    const documents = Array.isArray(content) ? content : trackDocumentsFromLegacy(content);
+    return [
+    ...documents.map((track, index): TrackViewModel => {
+      const hardwareTrackId = melodicTrackIds[index] ?? "midi2";
+      return {
+        id: hardwareTrackId, trackId: track.id, name: `${trackName(hardwareTrackId)}${track.role ? ` • ${roleName(track.role as MusicalRole)}` : ""}`,
+        kind: "track", hardwareTrackId, role: (track.role as MusicalRole | null) ?? "custom",
+        visible: visibility[hardwareTrackId] ?? true, notes: track.notes, indicator: `rgb(${hardwareTracks[hardwareTrackId].color.join(", ")})`,
+      };
+    }),
     { id: "drums", name: "Drums • Pattern", kind: "drumGroup", visible: visibility.drums ?? true,
       notes: drumNotes ?? [], indicator: drumIndicator },
-  ];
+    ];
+  }
   return [
     { id: "bass", name: "Synth1 • Bass", kind: "track", hardwareTrackId: "synth1", role: defaultRoleAssignments.synth1, visible: visibility.bass ?? true, notes: pkg.notes ?? [], indicator: `rgb(${hardwareTracks.synth1.color.join(", ")})` },
     { id: "chords", name: "Synth2 • Chords", kind: "track", hardwareTrackId: "synth2", role: defaultRoleAssignments.synth2, visible: visibility.chords ?? true, notes: chordNotes, indicator: `rgb(${hardwareTracks.synth2.color.join(", ")})` },

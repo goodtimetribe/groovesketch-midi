@@ -32,7 +32,7 @@ describe("routing profiles", () => {
     const created = putProfile(initial, profile);
     expect(created.activeId).toBe("fl");
     expect(created.profiles.at(-1)?.name).toBe("FL Studio");
-    const updated = putProfile(created, { ...profile, name: "FL Studio", routing: { ...profile.routing, channel: 2 } });
+    const updated = putProfile(created, { ...profile, name: "FL Studio",     routing: { ...profile.routing, channel: 2 } });
     expect(updated.profiles.at(-1)?.routing.channel).toBe(2);
     expect(updated.profiles).toHaveLength(6);
     saveRoutingProfiles(storage, updated);
@@ -50,9 +50,9 @@ describe("routing profiles", () => {
     const storage = new MemoryStorage();
     storage.setItem(routingProfilesKey, "{");
     expect(() => loadRoutingProfiles(storage)).toThrow();
-    storage.setItem(routingProfilesKey, JSON.stringify({ version: 4, activeId: null, profiles: [] }));
+    storage.setItem(routingProfilesKey, JSON.stringify({ version: 5, activeId: null, profiles: [] }));
     expect(() => loadRoutingProfiles(storage)).toThrow("Invalid routing profiles");
-    expect(storage.getItem(routingProfilesKey)).toContain('"version":4');
+    expect(storage.getItem(routingProfilesKey)).toContain('"version":5');
   });
 
   it("migrates version 1 profiles without changing bass routes or overwriting storage", () => {
@@ -61,7 +61,7 @@ describe("routing profiles", () => {
     const saved = JSON.stringify({ version: 1, activeId: "old", profiles: [{ id: "old", name: "Old", routing }] });
     storage.setItem(routingProfilesKey, saved);
     const loaded = loadRoutingProfiles(storage);
-    expect(loaded.version).toBe(3);
+    expect(loaded.version).toBe(4);
     expect(loaded.profiles[0].routing).toEqual(routing);
     expect(loaded.profiles[0].chordRouting).toEqual({ destination: { kind: "browser" }, channel: 1, instrument: "bass" });
     expect(loaded.profiles[0].drumRouting).toEqual({ destination: { kind: "browser" }, channel: 9, instrument: "bass" });
@@ -77,6 +77,23 @@ describe("routing profiles", () => {
     expect(loaded.profiles[0].chordRouting).toEqual(oldProfile.chordRouting);
     expect(loaded.profiles[0].drumRouting.channel).toBe(9);
     expect(storage.getItem(routingProfilesKey)).toBe(saved);
+  });
+
+  it("migrates known Circuit Tracks routes to explicit profile targets", () => {
+    const storage = new MemoryStorage();
+    const saved = JSON.stringify({
+      version: 3, activeId: "old", profiles: [{
+        id: "old", name: "Old",
+        routing: { destination: { kind: "midi", deviceId: "device", deviceName: "Circuit Tracks" }, channel: 0, instrument: "bass" },
+        chordRouting: { destination: { kind: "browser" }, channel: 1, instrument: "bass" },
+        drumRouting: { destination: { kind: "midi", deviceId: "device", deviceName: "Circuit Tracks" }, channel: 9, instrument: "bass" },
+      }],
+    });
+    storage.setItem(routingProfilesKey, saved);
+    const loaded = loadRoutingProfiles(storage);
+    expect(loaded.version).toBe(4);
+    expect(loaded.profiles[0].routing).toMatchObject({ deviceProfileId: "circuit-tracks", targetId: "synth1" });
+    expect(loaded.profiles[0].drumRouting).toMatchObject({ deviceProfileId: "circuit-tracks", targetId: "drums" });
   });
 
   it("resolves only a unique intended MIDI output and leaves browser routing independent", () => {

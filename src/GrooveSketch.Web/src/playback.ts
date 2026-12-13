@@ -1,15 +1,20 @@
 import type { GenerationPackage, NoteData } from "./types";
 import { MidiInstrument, sendProgramChange } from "./midi";
-import { mapCircuitTracksDrumNote } from "./circuitTracksDrums";
 import { drumTrackForNote, hardwareTrackIds, hardwareTracks, melodicTrackIds, type DrumTrackId, type HardwareTrackId, type MelodicTrackId } from "./hardwareTracks";
 import { defaultHardwarePatches, isHardwarePatch, type HardwarePatch } from "./hardwarePatches";
 import { browserSounds, defaultTrackSounds, type BrowserSound, type BrowserSoundId } from "./trackSounds";
+import { resolveLegacyTrackRoute, type ResolvedTrackRoute } from "./midiDeviceProfiles";
+import { validateTrackDocuments, type TrackDocuments } from "./trackDocuments";
 
 export type PlaybackState = "stopped" | "playing" | "paused";
-type TrackId = HardwareTrackId;
+type TrackId = string;
 const drumTrackIds: DrumTrackId[] = ["drum1", "drum2", "drum3", "drum4"];
 const routingIds = ["synth1", "synth2", "midi1", "midi2", "drum1"] as const;
-export interface TrackRouting { output: MIDIOutput | null; channel: number }
+export type TrackRouting = Pick<ResolvedTrackRoute, "output" | "channel" | "noteMap">;
+
+function tracksForDocument(track: { notes: NoteData[] }, runtimeId: string): { track: string; note: NoteData }[] {
+  return track.notes.map((note) => ({ track: runtimeId, note }));
+}
 
 // The transport owns timing; the instrument only needs a note and an audio time.
 export interface PreviewInstrument {
@@ -88,15 +93,16 @@ export class PlaybackTransport {
   private revision = 0;
   private volume = 75;
   private routes: Record<TrackId, TrackRouting> = {
-    synth1: { output: null, channel: hardwareTracks.synth1.defaultChannel },
-    synth2: { output: null, channel: hardwareTracks.synth2.defaultChannel },
-    midi1: { output: null, channel: hardwareTracks.midi1.defaultChannel },
-    midi2: { output: null, channel: hardwareTracks.midi2.defaultChannel },
-    drum1: { output: null, channel: hardwareTracks.drum1.defaultChannel },
-    drum2: { output: null, channel: hardwareTracks.drum2.defaultChannel },
-    drum3: { output: null, channel: hardwareTracks.drum3.defaultChannel },
-    drum4: { output: null, channel: hardwareTracks.drum4.defaultChannel },
+    synth1: { output: null, channel: hardwareTracks.synth1.defaultChannel, noteMap: undefined },
+    synth2: { output: null, channel: hardwareTracks.synth2.defaultChannel, noteMap: undefined },
+    midi1: { output: null, channel: hardwareTracks.midi1.defaultChannel, noteMap: undefined },
+    midi2: { output: null, channel: hardwareTracks.midi2.defaultChannel, noteMap: undefined },
+    drum1: { output: null, channel: hardwareTracks.drum1.defaultChannel, noteMap: undefined },
+    drum2: { output: null, channel: hardwareTracks.drum2.defaultChannel, noteMap: undefined },
+    drum3: { output: null, channel: hardwareTracks.drum3.defaultChannel, noteMap: undefined },
+    drum4: { output: null, channel: hardwareTracks.drum4.defaultChannel, noteMap: undefined },
   };
+  private documentHardwareIds: Record<string, string> = {};
   state: PlaybackState = "stopped";
 
   constructor(private onStateChange: (state: PlaybackState) => void, private onError: (message: string) => void = () => {}) {}
@@ -106,16 +112,24 @@ export class PlaybackTransport {
   }
 
   setRouting(output: MIDIOutput | null, channel: number) {
-    this.setTrackRoutings({ ...this.routes, synth1: { output, channel } });
+    this.setTrackRoutings({
+      synth1: { output, channel }, synth2: this.routes.synth2,
+      midi1: this.routes.midi1, midi2: this.routes.midi2,       drum1: this.routes.drum1,
+    });
   }
 
   setTrackRoutings(routes: Record<"synth1" | "synth2", TrackRouting> & Partial<Record<"midi1" | "midi2" | "drum1", TrackRouting>>) {
-    const next = { synth1: routes.synth1, synth2: routes.synth2, midi1: routes.midi1 ?? this.routes.midi1,
-      midi2: routes.midi2 ?? this.routes.midi2, drum1: routes.drum1 ?? this.routes.drum1 };
+    const legacy = (id: string, route: TrackRouting): TrackRouting =>
+      route.noteMap === undefined ? resolveLegacyTrackRoute(id, route.output, route.channel) : route;
+    const next = { synth1: legacy("synth1", routes.synth1), synth2: legacy("synth2", routes.synth2),
+      midi1: legacy("midi1", routes.midi1 ?? this.routes.midi1),
+      midi2: legacy("midi2", routes.midi2 ?? this.routes.midi2),
+      drum1: legacy("drum1", routes.drum1 ?? this.routes.drum1) };
     for (const route of Object.values(next)) {
       if (!Number.isInteger(route.channel) || route.channel < 0 || route.channel > 15)
         throw new RangeError("MIDI channel must be between 0 and 15.");
     }
+
     if (routingIds.some((id, i) => routingIds.slice(i + 1).some((other) =>
       next[id].output && next[id].output === next[other].output && next[id].channel === next[other].channel)))
       throw new Error("Tracks must use different channels on the same MIDI output.");
@@ -143,6 +157,59 @@ export class PlaybackTransport {
       }
     } else {
       for (const id of changedTracks) this.trySendPatch(id);
+    }
+  }
+
+  /** Resolves stable document IDs through the current hardware compatibility adapter. */
+  setTrackDocuments(tracks: TrackDocuments) {
+    validateTrackDocuments(tracks);
+    const previousExtraIds = Object.values(this.documentHardwareIds)
+      .filter((id) => !hardwareTrackIds.includes(id as HardwareTrackId));
+    for (const id of previousExtraIds) delete this.routes[id];
+    this.documentHardwareIds = Object.fromEntries(tracks.map((track, index) => [
+      track.id, melodicTrackIds[index] ?? track.id,
+    ]));
+    for (const runtimeId of Object.values(this.documentHardwareIds)) {
+      this.routes[runtimeId] ??= { output: null, channel: 0 };
+    }
+  }
+
+  /** Applies runtime routes by stable document ID; output objects remain runtime-only. */
+  setTrackDocumentRoutings(routes: Record<string, TrackRouting>) {
+    const mapped: Record<"synth1" | "synth2" | "midi1" | "midi2" | "drum1", TrackRouting> = {
+      synth1: this.routes.synth1, synth2: this.routes.synth2, midi1: this.routes.midi1,
+      midi2: this.routes.midi2, drum1: this.routes.drum1,
+    };
+    let extraRouteChanged = false;
+    const nextRoutes = { ...this.routes };
+    for (const [trackId, route] of Object.entries(routes)) {
+      const hardwareId = trackId === "drums" ? "drum1" : this.documentHardwareIds[trackId];
+      if (!hardwareId) throw new RangeError(`The track route refers to an unknown track: ${trackId}.`);
+      if (hardwareId in mapped) mapped[hardwareId as keyof typeof mapped] = route;
+      else {
+        extraRouteChanged ||= nextRoutes[hardwareId]?.output !== route.output || nextRoutes[hardwareId]?.channel !== route.channel;
+        nextRoutes[hardwareId] = route;
+      }
+    }
+    const activeRoutes = Object.entries(nextRoutes)
+      .filter(([id]) => !(["drum2", "drum3", "drum4"] as const).includes(id as "drum2" | "drum3" | "drum4"))
+      .map(([, route]) => route);
+    if (activeRoutes.some((route, index) => activeRoutes.slice(index + 1)
+      .some((other) => route.output && route.output === other.output && route.channel === other.channel)))
+      throw new Error("Tracks must use different channels on the same MIDI output.");
+    this.setTrackRoutings(mapped);
+    for (const [id, route] of Object.entries(nextRoutes)) {
+      if (!(id in mapped)) this.routes[id] = route;
+    }
+    if (extraRouteChanged && this.state === "playing") {
+      this.offset = this.position();
+      this.clearScheduled();
+      try { this.beginPlayback(); }
+      catch {
+        this.clearScheduled();
+        this.setState("paused");
+        this.onError("Playback failed. Check the output devices and browser audio settings.");
+      }
     }
   }
 
@@ -177,6 +244,19 @@ export class PlaybackTransport {
     this.duration = Math.max(bars * 4, lastNote) * this.secondsPerBeat;
   }
 
+  loadTracks(pkg: GenerationPackage, drumNotes: NoteData[], tracks: TrackDocuments) {
+    this.stop();
+    this.setTrackDocuments(tracks);
+    this.notes = [
+      ...tracks.flatMap((track) => tracksForDocument(track, this.documentHardwareIds[track.id])),
+      ...drumNotes.map((note) => ({ track: drumTrackForNote(note.midiNote), note })),
+    ].sort((a, b) => a.note.startBeat - b.note.startBeat);
+    this.secondsPerBeat = 60 / pkg.effectiveConfiguration.bpm;
+    const bars = pkg.effectiveConfiguration.sections.reduce((sum, section) => sum + section.bars, 0);
+    const lastNote = this.notes.reduce((end, { note }) => Math.max(end, note.startBeat + note.durationBeats), 0);
+    this.duration = Math.max(bars * 4, lastNote) * this.secondsPerBeat;
+  }
+
   setDrumNotes(drumNotes: NoteData[]) {
     const playing = this.state === "playing";
     if (playing) this.offset = this.position();
@@ -196,8 +276,8 @@ export class PlaybackTransport {
     }
   }
 
-  setTrackEnabled(track: HardwareTrackId | "drums", enabled: boolean) {
-    const targets: readonly TrackId[] = track === "drums" ? drumTrackIds : [track];
+  setTrackEnabled(track: HardwareTrackId | string, enabled: boolean) {
+    const targets: readonly TrackId[] = track === "drums" ? drumTrackIds : [this.documentHardwareIds[track] ?? track];
     if (targets.every((id) => this.mutedTracks.has(id) === !enabled)) return;
     const playing = this.state === "playing";
     if (playing) {
@@ -306,14 +386,16 @@ export class PlaybackTransport {
     if (Object.values(this.routes).some(({ output }) => output && output.state !== "connected"))
       throw new Error("MIDI output disconnected.");
     this.instruments = {};
-    for (const id of routingIds) {
-      const { output, channel } = this.routes[id];
+    const activeIds = [...new Set([...this.notes.map(({ track }) => track), ...drumTrackIds])];
+    for (const id of activeIds) {
+      const { output, channel } = this.routes[id] ?? { output: null, channel: 0 };
       this.instruments[id] = output
         ? new MidiInstrument(output, this.context, channel)
-        : new BassInstrument(this.context, this.output, id === "drum1" ? "classic" : this.sounds[id]);
+        : new BassInstrument(this.context, this.output, id === "drum1" || !melodicTrackIds.includes(id as MelodicTrackId)
+          ? "classic" : this.sounds[id as MelodicTrackId]);
     }
     for (const id of drumTrackIds) this.instruments[id] = this.instruments.drum1;
-    for (const id of melodicTrackIds) this.sendPatch(id);
+    for (const id of melodicTrackIds) if (this.instruments[id]) this.sendPatch(id);
     this.startedAt = this.context.currentTime;
     this.nextNote = 0;
     this.nextCycle = 0;
@@ -358,15 +440,16 @@ export class PlaybackTransport {
     ++this.revision;
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
-    const outputs = new Set(hardwareTrackIds
+    const outputs = new Set(Object.keys(this.instruments)
       .filter((id) => this.instruments[id] instanceof MidiInstrument)
-      .map((id) => this.routes[id].output)
+      .map((id) => this.routes[id]?.output)
       .filter((output): output is MIDIOutput => output !== null));
     for (const output of outputs) {
       try { output.clear(); }
       catch { this.onError("MIDI output could not be cleared. Check the device connection."); }
     }
-    for (const instrument of new Set(Object.values(this.instruments))) {
+    for (const instrument of new Set(Object.values(this.instruments)
+      .filter((value): value is PreviewInstrument => value !== undefined))) {
       try {
         if (instrument instanceof MidiInstrument) instrument.silence(false);
         else instrument.silence();
@@ -425,6 +508,7 @@ export class PlaybackTransport {
   }
 
   private playbackNote(track: TrackId, note: NoteData): NoteData {
-    return drumTrackIds.some((id) => id === track) ? mapCircuitTracksDrumNote(note, this.routes[track].output?.name) : note;
+    const mappedNote = this.routes[track].noteMap?.[note.midiNote];
+    return mappedNote === undefined ? note : { ...note, midiNote: mappedNote };
   }
 }

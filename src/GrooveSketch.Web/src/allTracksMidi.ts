@@ -2,6 +2,7 @@ import { mapCircuitTracksDrumNote } from "./circuitTracksDrums";
 import { hardwareTracks } from "./hardwareTracks";
 import { defaultHardwarePatches, isHardwarePatch, type HardwarePatches } from "./hardwarePatches";
 import { chunk, variableLength } from "./midiFile";
+import { legacyContentFromTrackDocuments, type LegacyMelodicContent, type TrackDocuments } from "./trackDocuments";
 import type { MelodicContent } from "./trackView";
 import type { NoteData } from "./types";
 
@@ -48,6 +49,7 @@ export function createAllTracksMidi(tracks: MelodicContent, drums: NoteData[], b
     return chunk("MTrk", data);
   };
 
+  const legacyTracks: LegacyMelodicContent = tracks;
   const conductor = chunk("MTrk", [
     0, 0xff, 0x51, 3, (tempo >> 16) & 0xff, (tempo >> 8) & 0xff, tempo & 0xff,
     0, 0xff, 0x58, 4, 4, 2, 24, 8,
@@ -56,11 +58,16 @@ export function createAllTracksMidi(tracks: MelodicContent, drums: NoteData[], b
   const drumNotes = drums.map((note) => mapCircuitTracksDrumNote(note, "Circuit Tracks"));
   const file = [
     ...chunk("MThd", [0, 1, 0, 6, 1, 224]), ...conductor,
-    ...makeTrack("Synth1", tracks.synth1.notes, hardwareTracks.synth1.defaultChannel, patches.synth1),
-    ...makeTrack("Synth2", tracks.synth2.notes, hardwareTracks.synth2.defaultChannel, patches.synth2),
-    ...makeTrack("Midi1", tracks.midi1.notes, hardwareTracks.midi1.defaultChannel, patches.midi1),
-    ...makeTrack("Midi2", tracks.midi2.notes, hardwareTracks.midi2.defaultChannel, patches.midi2),
+    ...makeTrack("Synth1", legacyTracks.synth1.notes, hardwareTracks.synth1.defaultChannel, patches.synth1),
+    ...makeTrack("Synth2", legacyTracks.synth2.notes, hardwareTracks.synth2.defaultChannel, patches.synth2),
+    ...makeTrack("Midi1", legacyTracks.midi1.notes, hardwareTracks.midi1.defaultChannel, patches.midi1),
+    ...makeTrack("Midi2", legacyTracks.midi2.notes, hardwareTracks.midi2.defaultChannel, patches.midi2),
     ...makeTrack("Drums", drumNotes, hardwareTracks.drum1.defaultChannel, null),
   ];
   return new Blob([new Uint8Array(file).buffer], { type: "audio/midi" });
+}
+
+export function createAllTracksMidiFromDocuments(tracks: TrackDocuments, drums: NoteData[], bpm: number, bars: number,
+  patches: HardwarePatches = defaultHardwarePatches): Blob {
+  return createAllTracksMidi(legacyContentFromTrackDocuments(tracks), drums, bpm, bars, patches);
 }
