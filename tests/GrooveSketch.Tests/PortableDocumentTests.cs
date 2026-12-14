@@ -148,6 +148,29 @@ public sealed class PortableDocumentTests
     }
 
     [Fact]
+    public void MuchHigherFutureVersionIsRejectedWithoutV1Fallback()
+    {
+        var futureJson = GrooveSketchDocumentSerializer.Serialize(MinimalDocument())
+            .Replace("\"version\": 1", "\"version\": 999");
+
+        var exception = Assert.Throws<FormatException>(() => GrooveSketchDocumentSerializer.Deserialize(futureJson));
+
+        Assert.Contains("version", exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void UnknownOptionalPropertiesRemainReadable()
+    {
+        var json = GrooveSketchDocumentSerializer.Serialize(MinimalDocument())
+            .Replace("\"tracks\": []", "\"tracks\": [],\n  \"futureMetadata\": {\"example\": true}");
+
+        var document = GrooveSketchDocumentSerializer.Deserialize(json);
+
+        Assert.Empty(document.Tracks!);
+        Assert.Equal(1, document.Version);
+    }
+
+    [Fact]
     public void MalformedJsonIsRejected()
     {
         Assert.Throws<FormatException>(() => GrooveSketchDocumentSerializer.Deserialize("{"));

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import extensibleDocument from "../../../tests/fixtures/documents/extensible-tracks-v1.json";
 import generatedDocument from "../../../tests/fixtures/documents/generated-v1.json";
+import minimalDocument from "../../../tests/fixtures/documents/minimal-v1.json";
 import { exportSketchDocument, importSketchDocument } from "../src/portableDocumentAdapters";
 import type { Sketch } from "../src/sketch";
 import type { Configuration, GenerationPackage, NoteData } from "../src/types";
@@ -120,5 +121,37 @@ describe("portable document adapters", () => {
       ...malformed,
       tracks: [{ ...validTrack, id: "track" }, { ...validTrack, id: "track" }],
     })).toThrow(/duplicated/);
+  });
+
+  it("accepts the minimal V1 fixture and ignores unknown optional properties", () => {
+    const document = importSketchDocument({
+      ...minimalDocument,
+      futureMetadata: { example: true },
+      musical: { ...minimalDocument.musical, futureMusicalMetadata: { example: true } },
+    });
+
+    expect(document.pkg.effectiveConfiguration.bpm).toBe(120);
+    expect(document.tracks).toEqual([]);
+  });
+
+  it("distinguishes wrong format and unsupported future versions", () => {
+    expect(() => importSketchDocument({ ...minimalDocument, format: "other.document" }))
+      .toThrow(/format/);
+    expect(() => importSketchDocument({ ...minimalDocument, version: 2 }))
+      .toThrow(/version/);
+    expect(() => importSketchDocument({ ...minimalDocument, version: 999 }))
+      .toThrow(/version/);
+  });
+
+  it("does not mutate an existing sketch when import validation fails", () => {
+    const existing = importSketchDocument(extensibleDocument);
+    const before = JSON.stringify(exportSketchDocument(existing));
+
+    expect(() => importSketchDocument({
+      ...minimalDocument,
+      tracks: [{ id: "", name: "Invalid", role: null, notes: [] }],
+    })).toThrow(/id/);
+
+    expect(JSON.stringify(exportSketchDocument(existing))).toBe(before);
   });
 });
