@@ -1,0 +1,64 @@
+{
+  "format": "groovesketch.document",
+  "version": 1,
+  "musical": {
+    "tempoBpm": 110,
+    "key": "C",
+    "scale": "Major",
+    "style": "Custom"
+  },
+  "tracks": [
+    {
+      "id": "main-drums",
+      "name": "Main Drums",
+      "role": "drums",
+      "notes": [
+        {
+          "midiNote": 36,
+          "startBeat": 0,
+          "durationBeats": 0.25,
+          "velocity": 110
+        }
+      ]
+    },
+    {
+      "id": "aux-drums",
+      "name": "Aux Drums",
+      "role": "drums",
+      "notes": [
+        {
+          "midiNote": 42,
+          "startBeat": 0.5,
+          "durationBeats": 0.25,
+          "velocity": 75
+        }
+      ]
+    },
+    {
+      "id": "atmosphere",
+      "name": "Atmosphere",
+      "role": "atmosphere",
+      "notes": [
+        {
+          "midiNote": 72,
+          "startBeat": 1,
+          "durationBeats": 2,
+          "velocity": 64
+        }
+      ]
+    },
+    {
+      "id": "free-form-aux",
+      "name": "Free Form Auxiliary",
+      "role": null,
+      "notes": [
+        {
+          "midiNote": 48,
+          "startBeat": 3,
+          "durationBeats": 0.5,
+          "velocity": 90
+        }
+      ]
+    }
+  ]
+}
