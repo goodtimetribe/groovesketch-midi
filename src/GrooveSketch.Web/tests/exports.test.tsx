@@ -2,7 +2,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import minimalDocument from "../../../tests/fixtures/documents/minimal-v1.json";
 import App from "../src/App";
+import * as apiModule from "../src/api";
 import { initialRequest } from "../src/domain";
 import type { GenerationPackage } from "../src/types";
 
@@ -37,6 +39,25 @@ async function generate() {
   });
 }
 
+async function uploadPortableDocument(value: unknown, name = "document.groovesketch.json", raw = false) {
+  const input = container.querySelector<HTMLInputElement>('input[accept*=".groovesketch.json"]')!;
+  const file = new File([raw ? String(value) : JSON.stringify(value)], name, { type: "application/json" });
+  Object.defineProperty(input, "files", { configurable: true, value: [file] });
+  await act(async () => {
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+}
+
+async function blobText(blob: Blob): Promise<string> {
+  return await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+}
+
 async function setBassChannel(channel: number) {
   const input = [...container.querySelectorAll("label")].find((label) => label.textContent?.includes("Bass export MIDI channel (1–16)"))!
     .querySelector("input")!;
@@ -55,6 +76,7 @@ async function setRange(input: HTMLInputElement, value: number) {
 
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(window, "confirm").mockReturnValue(true);
   fetchMock = vi.fn((path: string) => {
     if (path === "/api/presets") return Promise.resolve(json(["Acid"]));
     if (path === "/api/progressions") return Promise.resolve(json([{ id: "x", name: "X", description: "", chordSequence: ["i"], mood: "", suggestedUse: "" }]));
@@ -163,7 +185,7 @@ describe("MIDI export actions", () => {
   it("groups document actions and shows the generated summary in the playback sidebar", async () => {
     const nav = container.querySelector("nav")!;
     expect([...nav.querySelectorAll("button")].map((item) => item.textContent)).toEqual([
-      "Generate Sketch", "Save package", "Share", "Download Bass + Chords MIDI", "▾", "Download Bass MIDI", "Download All Tracks MIDI (Circuit Tracks)", "Download Circuit Tracks Drum MIDI", "Load package", "Load code",
+      "Generate Sketch", "Save package", "Export document", "Import document", "Share", "Download Bass + Chords MIDI", "▾", "Download Bass MIDI", "Download All Tracks MIDI (Circuit Tracks)", "Download Circuit Tracks Drum MIDI", "Load package", "Load code",
     ]);
     expect(nav.querySelectorAll(".primary")).toHaveLength(1);
     expect(nav.querySelector(".primary")?.textContent).toBe("Generate Sketch");
@@ -192,6 +214,44 @@ describe("MIDI export actions", () => {
     expect(settings.parentElement?.contains(button("Generate Bass Package"))).toBe(true);
     expect(settings.contains(toolbar)).toBe(false);
     expect(container.querySelector(".creative-bar")).toBeNull();
+  });
+
+  it("imports and exports a portable GrooveSketch document through the file controls", async () => {
+    const download = vi.spyOn(apiModule, "download").mockImplementation(() => {});
+
+    await uploadPortableDocument(minimalDocument);
+    expect(container.querySelector(".announcements")?.textContent).toContain("GrooveSketch document loaded.");
+    expect(button("Export document").disabled).toBe(false);
+
+    await act(async () => button("Export document").click());
+
+    expect(download).toHaveBeenCalledOnce();
+    const [blob, filename] = download.mock.calls[0];
+    expect(filename).toBe("groovesketch-0.groovesketch.json");
+    expect(blob.type).toBe("application/json");
+    expect(JSON.parse(await blobText(blob))).toMatchObject({
+      format: "groovesketch.document",
+      version: 1,
+      tracks: [],
+    });
+  });
+
+  it("rejects malformed portable document files without replacing the current sketch", async () => {
+    await uploadPortableDocument(minimalDocument);
+    const before = container.querySelector(".result-summary")?.textContent;
+
+    await uploadPortableDocument("{ malformed", "broken.groovesketch.json", true);
+
+    expect(container.querySelector(".result-summary")?.textContent).toBe(before);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("not valid JSON");
+  });
+
+  it("reports wrong-format and unsupported-version imports distinctly", async () => {
+    await uploadPortableDocument({ ...minimalDocument, format: "other.document" });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("not a GrooveSketch document");
+
+    await uploadPortableDocument({ ...minimalDocument, version: 2 });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("version is not supported");
   });
 
   it("opens and dismisses the extra download options", async () => {

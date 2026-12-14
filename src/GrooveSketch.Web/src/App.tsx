@@ -4,6 +4,8 @@ import { initialRequest, isPackage, needsRebuild, randomInitialRequest, replayWi
 import { drumPatterns } from "./drumPatterns";
 import Preview, { type PreviewHandle } from "./Preview";
 import Modal from "./Modal";
+import { importSketchDocument } from "./portableDocumentAdapters";
+import { portableDocumentFilename, portableDocumentJson, readPortableDocumentFile } from "./portableDocumentFiles";
 import { createSketch, type Sketch } from "./sketch";
 import { dimensions, type Behavior, type Dimension, type GenerateRequest, type GenerationPackage, type Progression } from "./types";
 
@@ -52,6 +54,7 @@ export default function App() {
   const [sketch, setSketch] = useState<Sketch | null>(null);
   const [trackBusy, setTrackBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const portableDocumentInput = useRef<HTMLInputElement>(null);
   const settingsForm = useRef<HTMLFormElement>(null);
   const preview = useRef<PreviewHandle>(null);
   const downloads = useRef<HTMLDivElement>(null);
@@ -237,6 +240,39 @@ export default function App() {
       setSaved(true); setStatus("Package download started. Keep the file to reload it later.");
     } catch (e) { setError(message(e)); }
   };
+  const exportDocument = () => {
+    if (!sketch) return;
+    try {
+      download(new Blob([portableDocumentJson(sketch)], { type: "application/json" }), portableDocumentFilename(sketch));
+      setStatus("GrooveSketch document download started.");
+    } catch (e) { setError(message(e)); }
+  };
+  const portableDocumentError = (error: unknown) => {
+    const detail = message(error);
+    if (detail === "Unsupported portable document format.")
+      return "The selected file is not a GrooveSketch document.";
+    if (detail === "Unsupported portable document version.")
+      return "This GrooveSketch document version is not supported.";
+    if (detail === "The selected file is not valid JSON.")
+      return detail;
+    if (detail === "Unable to read the selected file.")
+      return detail;
+    return `The selected file is not a valid GrooveSketch document. ${detail}`;
+  };
+  const loadPortableDocument = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !confirmReplacement()) return;
+    void run("Loading GrooveSketch document", async () => {
+      let prepared: Sketch;
+      try {
+        prepared = importSketchDocument(await readPortableDocumentFile(file));
+      } catch (e) {
+        throw new Error(portableDocumentError(e));
+      }
+      accept(prepared.pkg, "GrooveSketch document loaded.", prepared);
+    });
+  };
   const loadFile = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -305,6 +341,9 @@ export default function App() {
           </span>
         </div>
         <button type="button" disabled={!result || !!busy} onClick={save}>Save package</button>
+        <button type="button" disabled={!sketch || !!busy} onClick={exportDocument}>Export document</button>
+        <button type="button" disabled={!!busy} onClick={() => portableDocumentInput.current?.click()}>Import document</button>
+        <input ref={portableDocumentInput} type="file" accept=".groovesketch.json,.json,application/json" hidden onChange={loadPortableDocument} />
         <button type="button" disabled={!result || !!busy} onClick={share}>Share</button>
         <div className="download-split" ref={downloads}>
           <button type="button" disabled={!result || !!busy} onClick={() => { setDownloadsOpen(false); renderMidi(true); }}>Download Bass + Chords MIDI</button>
