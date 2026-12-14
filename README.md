@@ -70,6 +70,8 @@ see the [routing and MIDI design](docs/midi-routing-design.md) for details.
 
 ## Developer documentation
 
+- [SDK Quickstart](docs/sdk-quickstart.md) — consume `GrooveSketch.Core` from
+  an independent .NET application.
 - [Programmer's Guide](docs/programmers-guide.md) — architecture, project
   structure, build and test instructions, generation domains, API, and extension
   guidance.
