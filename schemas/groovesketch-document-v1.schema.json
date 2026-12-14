@@ -1,0 +1,447 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://groovesketch.dev/schemas/groovesketch-document-v1.schema.json",
+  "title": "GrooveSketch Document V1",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "musical",
+    "tracks"
+  ],
+  "properties": {
+    "format": {
+      "const": "groovesketch.document"
+    },
+    "version": {
+      "const": 1
+    },
+    "musical": {
+      "$ref": "#/$defs/musical"
+    },
+    "tracks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/track"
+      }
+    },
+    "provenance": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/provenance"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "nonBlankString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "optionalText": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "note": {
+      "type": "object",
+      "required": [
+        "midiNote",
+        "startBeat",
+        "durationBeats",
+        "velocity"
+      ],
+      "properties": {
+        "midiNote": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "startBeat": {
+          "type": "number",
+          "minimum": 0
+        },
+        "durationBeats": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "velocity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 127
+        }
+      }
+    },
+    "track": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "notes"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "name": {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/nonBlankString"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/note"
+          }
+        }
+      }
+    },
+    "dimensions": {
+      "type": "object",
+      "required": [
+        "movement",
+        "groove",
+        "mutation",
+        "tension",
+        "repetition"
+      ],
+      "properties": {
+        "movement": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "groove": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "mutation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "tension": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "repetition": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    },
+    "section": {
+      "type": "object",
+      "required": [
+        "name",
+        "style",
+        "bars"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "style": {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "bars": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 512
+        },
+        "behavior": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/dimensions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "progression": {
+      "type": "object",
+      "required": [
+        "chordSequence"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/optionalText"
+        },
+        "name": {
+          "$ref": "#/$defs/optionalText"
+        },
+        "chordSequence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/nonBlankString"
+          }
+        }
+      }
+    },
+    "motif": {
+      "type": "object",
+      "required": [
+        "name",
+        "movements"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "movements": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/nonBlankString"
+          }
+        }
+      }
+    },
+    "musical": {
+      "type": "object",
+      "required": [
+        "tempoBpm"
+      ],
+      "properties": {
+        "tempoBpm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "key": {
+          "$ref": "#/$defs/optionalText"
+        },
+        "scale": {
+          "$ref": "#/$defs/optionalText"
+        },
+        "style": {
+          "$ref": "#/$defs/optionalText"
+        },
+        "sections": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/section"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "progression": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/progression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "motif": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/motif"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "configuration": {
+      "type": "object",
+      "required": [
+        "rootNote",
+        "scaleType",
+        "style",
+        "mode",
+        "bpm",
+        "bars",
+        "progressionId",
+        "progressionName",
+        "chordSequence",
+        "channel",
+        "velocity",
+        "velocityVariation",
+        "timingVariation",
+        "swing",
+        "accentDownbeats"
+      ],
+      "properties": {
+        "rootNote": {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "scaleType": {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "style": {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "mode": {
+          "enum": [
+            "single",
+            "custom",
+            "arrangement"
+          ]
+        },
+        "bpm": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 300
+        },
+        "bars": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 512
+        },
+        "requestedProgression": {
+          "$ref": "#/$defs/optionalText"
+        },
+        "progressionId": {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "progressionName": {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "chordSequence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/nonBlankString"
+          }
+        },
+        "channel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15
+        },
+        "velocity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 127
+        },
+        "velocityVariation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "timingVariation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "swing": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.5
+        },
+        "accentDownbeats": {
+          "type": "boolean"
+        },
+        "movement": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "groove": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "mutation": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "tension": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "repetition": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "sections": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/section"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "seed": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "engineVersion": {
+          "$ref": "#/$defs/optionalText"
+        },
+        "configuration": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/configuration"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

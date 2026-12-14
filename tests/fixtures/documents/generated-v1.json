@@ -1,0 +1,110 @@
+{
+  "format": "groovesketch.document",
+  "version": 1,
+  "musical": {
+    "tempoBpm": 126,
+    "key": "A",
+    "scale": "Minor",
+    "style": "Acid",
+    "sections": [
+      {
+        "name": "Main",
+        "style": "Acid",
+        "bars": 4,
+        "behavior": {
+          "movement": 50,
+          "groove": 70,
+          "mutation": 25,
+          "tension": 40,
+          "repetition": 80
+        }
+      }
+    ],
+    "progression": {
+      "id": "acid-driver",
+      "name": "Acid Driver",
+      "chordSequence": [
+        "i",
+        "iv",
+        "i",
+        "v"
+      ]
+    },
+    "motif": {
+      "name": "Acid Motif",
+      "movements": [
+        "Root",
+        "Fifth",
+        "Octave"
+      ]
+    }
+  },
+  "tracks": [
+    {
+      "id": "bass",
+      "name": "Bass",
+      "role": "bass",
+      "notes": [
+        {
+          "midiNote": 45,
+          "startBeat": 0,
+          "durationBeats": 1.5,
+          "velocity": 110
+        },
+        {
+          "midiNote": 52,
+          "startBeat": 2,
+          "durationBeats": 0.5,
+          "velocity": 96
+        }
+      ]
+    },
+    {
+      "id": "chords",
+      "name": "Chords",
+      "role": "harmony",
+      "notes": [
+        {
+          "midiNote": 60,
+          "startBeat": 0,
+          "durationBeats": 4,
+          "velocity": 80
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "seed": 12345,
+    "engineVersion": "1.0.0",
+    "configuration": {
+      "rootNote": "A",
+      "scaleType": "Minor",
+      "style": "Acid",
+      "mode": "single",
+      "bpm": 120,
+      "bars": 4,
+      "requestedProgression": "acid-driver",
+      "progressionId": "acid-driver",
+      "progressionName": "Acid Driver",
+      "chordSequence": [
+        "i",
+        "iv",
+        "i",
+        "v"
+      ],
+      "channel": 0,
+      "velocity": 100,
+      "velocityVariation": 5,
+      "timingVariation": 0,
+      "swing": 0,
+      "accentDownbeats": true,
+      "sections": [
+        {
+          "name": "Main",
+          "style": "Acid",
+          "bars": 4
+        }
+      ]
+    }
+  }
+}

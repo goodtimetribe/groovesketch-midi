@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <PackageReference Include="coverlet.collector" Version="6.0.2" />
+    <PackageReference Include="JsonSchema.Net" Version="9.7.2" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.0" />
     <PackageReference Include="xunit" Version="2.9.2" />
@@ -25,6 +26,15 @@
     <ProjectReference Include="../../src/GrooveSketch.Core/GrooveSketch.Core.csproj" />
     <ProjectReference Include="../../src/GrooveSketch.Cli/GrooveSketch.Cli.csproj" />
     <ProjectReference Include="../../src/GrooveSketch.Api/GrooveSketch.Api.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\schemas\groovesketch-document-v1.schema.json"
+          Link="schemas\groovesketch-document-v1.schema.json"
+          CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\fixtures\documents\*.json"
+          Link="fixtures\documents\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
