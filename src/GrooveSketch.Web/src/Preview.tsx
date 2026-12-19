@@ -30,6 +30,7 @@ import type { GenerationPackage, NoteData } from "./types";
 export interface PreviewHandle {
   stop(): void;
   currentSketch(): Sketch | null;
+  currentBassNotes(): NoteData[];
 }
 
 const volumeKey = "bassline-preview-volume";
@@ -222,6 +223,12 @@ const Preview = forwardRef<PreviewHandle, {
     stop: () => transport.stop(),
     currentSketch: () => sketch?.pkg !== pkg ? null
       : portable ? sketch : { ...sketch, tracks, drumNotes },
+    currentBassNotes: () => {
+      const bassTracks = tracks.filter((track) => track.role === "bass");
+      if (bassTracks.length !== 1)
+        throw new Error(bassTracks.length ? "Bass MIDI requires exactly one bass track; multiple bass tracks are available." : "No bass track is available to export.");
+      return bassTracks[0].notes;
+    },
   }), [transport, sketch, pkg, portable, tracks, drumNotes]);
   useEffect(() => {
     setContent({ pkg, tracks: sketch?.pkg === pkg ? sketch.tracks : initialContent(pkg) });
