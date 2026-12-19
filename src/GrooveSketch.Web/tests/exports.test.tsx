@@ -18,8 +18,11 @@ import type { GenerationPackage } from "../src/types";
 vi.mock("../src/Preview", async () => {
   const { forwardRef, useImperativeHandle } = await import("react");
   return {
-    default: forwardRef<PreviewHandle, { sketch?: Sketch | null }>(function MockPreview({ sketch }, ref) {
-      useImperativeHandle(ref, () => ({ stop() {}, currentSketch: () => sketch ?? null }), [sketch]);
+    default: forwardRef<PreviewHandle, { sketch?: Sketch | null; pkg: GenerationPackage }>(function MockPreview({ sketch, pkg }, ref) {
+      useImperativeHandle(ref, () => ({
+        stop() {}, currentSketch: () => sketch ?? null,
+        currentBassNotes: () => sketch?.tracks.find((track) => track.role === "bass")?.notes ?? pkg.notes ?? [],
+      }), [sketch, pkg]);
       return null;
     }),
   };
@@ -490,7 +493,6 @@ describe("MIDI export actions", () => {
     await generate();
     const toggle = container.querySelector<HTMLButtonElement>('[aria-label="MIDI downloads"]')!;
     await act(async () => toggle.click());
-    fetchMock.mockResolvedValueOnce(new Response("bass", { headers: { "content-type": "audio/midi" } }));
     vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: vi.fn().mockReturnValue("blob:bass") }));
     vi.spyOn(window, "setTimeout").mockImplementation(() => 1);
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
@@ -498,7 +500,7 @@ describe("MIDI export actions", () => {
     });
     await chooseMenuAction("download-options", "Download Bass MIDI");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(fetchMock).toHaveBeenLastCalledWith("/api/package/midi", expect.objectContaining({ body: JSON.stringify(pkg) }));
+    expect(fetchMock.mock.calls.some(([path]) => path === "/api/package/midi")).toBe(false);
     expect(click).toHaveBeenCalledOnce();
   });
 

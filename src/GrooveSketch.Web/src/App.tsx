@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FocusEvent, type FormEvent } from "react";
 import { api, download } from "./api";
+import { createBassMidi } from "./allTracksMidi";
 import { initialRequest, isPackage, needsRebuild, randomInitialRequest, replayWithRequest, requestFromPackage, roots, scales } from "./domain";
 import { drumPatterns } from "./drumPatterns";
 import Preview, { type PreviewHandle } from "./Preview";
@@ -331,7 +332,14 @@ export default function App() {
   const renderMidi = (combined: boolean) => {
     if (!result) return;
     void run("Rendering MIDI", async () => {
-      const midi = combined ? await api.combinedMidi(result) : await api.midi(result);
+      let midi: Blob;
+      if (combined) {
+        midi = await api.combinedMidi(result);
+      } else {
+        if (!preview.current) throw new Error("The current bass track is not ready to export.");
+        const bars = result.effectiveConfiguration.sections.reduce((sum, section) => sum + section.bars, 0);
+        midi = createBassMidi(preview.current.currentBassNotes(), result.effectiveConfiguration.bpm, bars, result.effectiveConfiguration.channel);
+      }
       download(midi, combined ? "bassline-and-chords.mid" : "bassline.mid");
       setStatus("MIDI download started. Open it in your DAW to audition.");
     });
@@ -395,7 +403,7 @@ export default function App() {
             aria-controls="download-options" onClick={() => setOpenMenu((current) => current === "midi" ? null : "midi")}>MIDI <span aria-hidden="true">▾</span></button>
           <div id="download-options" className="workspace-menu-options" hidden={openMenu !== "midi"}>
             <button type="button" disabled={!result || !!busy} onClick={() => { closeDownloads(); renderMidi(true); }}>Download Bass + Chords MIDI</button>
-            <button type="button" disabled={!result || !!busy} onClick={() => { closeDownloads(); renderMidi(false); }}>Download Bass MIDI</button>
+            <button type="button" disabled={!result || !!busy || trackBusy} onClick={() => { closeDownloads(); renderMidi(false); }}>Download Bass MIDI</button>
             <div ref={setAllDownloadPane}>{!result && <button type="button" disabled>Download All Tracks MIDI (Circuit Tracks)</button>}</div>
             <div ref={setDrumDownloadPane}>{!result && <button type="button" disabled>Download Circuit Tracks Drum MIDI</button>}</div>
           </div>

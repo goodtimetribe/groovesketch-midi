@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { createAllTracksMidi } from "../src/allTracksMidi";
+import { createAllTracksMidi, createBassMidi } from "../src/allTracksMidi";
 import { generatePad } from "../src/padGenerator";
 import type { MelodicContent } from "../src/trackView";
 import type { NoteData } from "../src/types";
@@ -53,6 +53,24 @@ function readMidi(bytes: Uint8Array) {
   expect(offset).toBe(bytes.length);
   return { format, division, tracks };
 }
+
+it("exports bass notes on the configured channel with tempo and arrangement timing", async () => {
+  const notes = [note(47, 0.5, 0.25, 111), note(48, 1, 0.5, 79)];
+  const result = readMidi(new Uint8Array(await createBassMidi(notes, 120, 2, 4).arrayBuffer()));
+  expect(result.format).toBe(1);
+  expect(result.division).toBe(480);
+  expect(result.tracks).toHaveLength(2);
+  expect(result.tracks[0].meta).toContainEqual({ type: 0x51, data: [0x07, 0xa1, 0x20] });
+  expect(result.tracks[0].meta).toContainEqual({ type: 0x58, data: [4, 2, 24, 8] });
+  expect(result.tracks[1].notes).toEqual([
+    { tick: 240, status: 0x94, pitch: 47, velocity: 111 },
+    { tick: 360, status: 0x84, pitch: 47, velocity: 0 },
+    { tick: 480, status: 0x94, pitch: 48, velocity: 79 },
+    { tick: 720, status: 0x84, pitch: 48, velocity: 0 },
+  ]);
+  expect(result.tracks[1].endTick).toBe(3840);
+  expect(() => createBassMidi(notes, 120, 1, 16)).toThrow(/invalid MIDI channel/);
+});
 
 it("exports current hardware tracks on Circuit Tracks channels with tempo, timing, and mapped drums", async () => {
   const content: MelodicContent = {

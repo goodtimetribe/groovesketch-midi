@@ -97,6 +97,15 @@ function visibleNotes() {
   return [...container.querySelectorAll(".note-list tbody tr")].map((row) => row.textContent).sort();
 }
 
+async function blobBytes(blob: Blob): Promise<Uint8Array> {
+  return await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -569,6 +578,71 @@ it("reports an all-tracks export failure without downloading", async () => {
   expect(download).not.toHaveBeenCalled();
 });
 
+it.each(["Generate Sketch", "Generate Bass Package"])("downloads the current bass variation after %s", async (generation) => {
+  const download = vi.spyOn(apiModule, "download").mockImplementation(() => {});
+  const render = vi.spyOn(api, "midi");
+  await number("Seed", 123);
+  await number("Bars", 1);
+  await act(async () => button(generation).click());
+  const pkg = await vi.mocked(api.generate).mock.results[0].value;
+  const original = structuredClone(pkg);
+  const variation = { note: "B2", midiNote: 47, startBeat: 0.5, durationBeats: 0.25, velocity: 111 };
+  vi.mocked(api.replay).mockResolvedValueOnce({ ...pkg, notes: [variation] });
+  await select("Focus", "synth1");
+  await clickTrackButton("Generate Bass");
+
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="MIDI downloads"]')!.click());
+  await act(async () => button("Download Bass MIDI").click());
+  expect(download).toHaveBeenCalledOnce();
+  const [file, filename] = download.mock.calls[0];
+  const bytes = await blobBytes(file);
+  expect(filename).toBe("bassline.mid");
+  expect(bytes.some((byte, index) => byte === 0x90 && bytes[index + 1] === variation.midiNote && bytes[index + 2] === variation.velocity)).toBe(true);
+  expect(bytes.some((byte, index) => byte === 0x90 && bytes[index + 1] === bass.midiNote && bytes[index + 2] === bass.velocity)).toBe(false);
+  expect(pkg).toEqual(original);
+  expect(render).not.toHaveBeenCalled();
+});
+
+it("exports an imported bass track even when it is not first", async () => {
+  const download = vi.spyOn(apiModule, "download").mockImplementation(() => {});
+  const input = container.querySelector<HTMLInputElement>('input[accept*=".groovesketch.json"]')!;
+  const document = { ...generatedDocument, tracks: [...generatedDocument.tracks].reverse() };
+  Object.defineProperty(input, "files", { configurable: true, value: [
+    new File([JSON.stringify(document)], "sketch.groovesketch.json", { type: "application/json" }),
+  ] });
+  await act(async () => {
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="MIDI downloads"]')!.click());
+  await act(async () => button("Download Bass MIDI").click());
+  expect(download).toHaveBeenCalledOnce();
+  const bytes = await blobBytes(download.mock.calls[0][0]);
+  expect(bytes.some((byte, index) => byte === 0x90 && bytes[index + 1] === 45 && bytes[index + 2] === 110)).toBe(true);
+});
+
+it.each([
+  ["no", [], "No bass track"],
+  ["multiple", [
+    { id: "bass-1", name: "Bass 1", role: "bass", notes: [] },
+    { id: "bass-2", name: "Bass 2", role: "bass", notes: [] },
+  ], "multiple bass tracks"],
+])("reports %s bass tracks instead of exporting the wrong track", async (_label, tracks, error) => {
+  const download = vi.spyOn(apiModule, "download").mockImplementation(() => {});
+  const input = container.querySelector<HTMLInputElement>('input[accept*=".groovesketch.json"]')!;
+  Object.defineProperty(input, "files", { configurable: true, value: [
+    new File([JSON.stringify({ ...minimalDocument, tracks })], "sketch.groovesketch.json", { type: "application/json" }),
+  ] });
+  await act(async () => {
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="MIDI downloads"]')!.click());
+  await act(async () => button("Download Bass MIDI").click());
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain(error);
+  expect(download).not.toHaveBeenCalled();
+});
+
 it("replaces edited tracks and reproduces the sketch from its seed", async () => {
   await number("Seed", 123);
   await number("Bars", 1);
@@ -636,9 +710,11 @@ it("waits for focused generation before allowing a sketch replacement", async ()
   await clickTrackButton("Generate Melody");
   expect(button("Generate Sketch").disabled).toBe(true);
   expect(button("Download All Tracks MIDI (Circuit Tracks)").disabled).toBe(true);
+  expect(button("Download Bass MIDI").disabled).toBe(true);
   await act(async () => resolve([melody]));
   expect(button("Generate Sketch").disabled).toBe(false);
   expect(button("Download All Tracks MIDI (Circuit Tracks)").disabled).toBe(false);
+  expect(button("Download Bass MIDI").disabled).toBe(false);
   expect(container.textContent).toContain("Midi2 • Lead");
 });
 
