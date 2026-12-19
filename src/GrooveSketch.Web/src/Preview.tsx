@@ -27,7 +27,10 @@ import {
 } from "./routingProfiles";
 import type { GenerationPackage, NoteData } from "./types";
 
-export interface PreviewHandle { stop(): void }
+export interface PreviewHandle {
+  stop(): void;
+  currentSketch(): Sketch | null;
+}
 
 const volumeKey = "bassline-preview-volume";
 const channelKey = "bassline-preview-midi-channel";
@@ -129,6 +132,7 @@ const Preview = forwardRef<PreviewHandle, {
       : appliedPattern;
   const [content, setContent] = useState(() => ({ pkg, tracks: sketch?.pkg === pkg ? sketch.tracks : initialContent(pkg) }));
   const tracks = useMemo(() => content.pkg === pkg ? content.tracks : sketch?.pkg === pkg ? sketch.tracks : initialContent(pkg), [content, pkg, sketch]);
+  const portable = sketch?.pkg === pkg && sketch.source === "portable-document";
   const [generating, setGenerating] = useState(false);
   const generationRevision = useRef(0);
   const selectedPattern = drumPatterns.find((item) => item.id === patternId);
@@ -214,7 +218,11 @@ const Preview = forwardRef<PreviewHandle, {
     route.output && route.output === other.output && route.channel === other.channel));
   const readyChords = chords?.pkg === pkg ? chords : sketch?.pkg === pkg ? { pkg, notes: sketch.chordNotes, error: "" } : null;
 
-  useImperativeHandle(ref, () => ({ stop: () => transport.stop() }), [transport]);
+  useImperativeHandle(ref, () => ({
+    stop: () => transport.stop(),
+    currentSketch: () => sketch?.pkg !== pkg ? null
+      : portable ? sketch : { ...sketch, tracks, drumNotes },
+  }), [transport, sketch, pkg, portable, tracks, drumNotes]);
   useEffect(() => {
     setContent({ pkg, tracks: sketch?.pkg === pkg ? sketch.tracks : initialContent(pkg) });
     setAppliedPattern((current) => current.pkg === pkg ? current : {
@@ -248,11 +256,14 @@ const Preview = forwardRef<PreviewHandle, {
     return () => { cancelled = true; };
   }, [transport, pkg, retry, sketch]);
   useEffect(() => {
-    // Keep the existing transport call shape while the transport adapter
-    // resolves these fixed legacy slots to stable document IDs.
-    transport.load(pkg, [], drumNotesRef.current, legacyNotesFromTrackDocuments(tracks));
-    transport.setTrackDocuments(tracks);
-  }, [transport, pkg, tracks]);
+    if (portable) {
+      transport.loadTracks(pkg, drumNotesRef.current, tracks);
+      for (const track of tracks) transport.setDocumentTrackEnabled(track.id, true);
+    } else {
+      transport.load(pkg, [], drumNotesRef.current, legacyNotesFromTrackDocuments(tracks));
+      transport.setTrackDocuments(tracks);
+    }
+  }, [transport, pkg, tracks, portable]);
   useEffect(() => { transport.setDrumNotes(drumNotes); }, [transport, drumNotes]);
   useEffect(() => () => transport.dispose(), [transport]);
   useEffect(() => { transport.setVolume(volume); }, [transport, volume]);
@@ -297,12 +308,12 @@ const Preview = forwardRef<PreviewHandle, {
       transport.pause();
       return;
     }
-    transport.setTrackDocumentRoutings({
-      [tracks[0].id]: resolveConfiguredTrackRoute("synth1", output, routing.channel, routing.deviceProfileId, routing.targetId),
-      [tracks[1].id]: resolveConfiguredTrackRoute("synth2", chordOutput, chordRouting.channel, chordRouting.deviceProfileId, chordRouting.targetId),
-      [tracks[2].id]: resolveConfiguredTrackRoute("midi1", midi1Output, midi1Routing.channel, midi1Routing.deviceProfileId, midi1Routing.targetId),
-      [tracks[3].id]: resolveConfiguredTrackRoute("midi2", midi2Output, midi2Routing.channel, midi2Routing.deviceProfileId, midi2Routing.targetId),
-      drums: resolveConfiguredTrackRoute("drum1", drumOutput, drumRouting.channel, drumRouting.deviceProfileId, drumRouting.targetId),
+    transport.setTrackRoutings({
+      synth1: resolveConfiguredTrackRoute("synth1", output, routing.channel, routing.deviceProfileId, routing.targetId),
+      synth2: resolveConfiguredTrackRoute("synth2", chordOutput, chordRouting.channel, chordRouting.deviceProfileId, chordRouting.targetId),
+      midi1: resolveConfiguredTrackRoute("midi1", midi1Output, midi1Routing.channel, midi1Routing.deviceProfileId, midi1Routing.targetId),
+      midi2: resolveConfiguredTrackRoute("midi2", midi2Output, midi2Routing.channel, midi2Routing.deviceProfileId, midi2Routing.targetId),
+      drum1: resolveConfiguredTrackRoute("drum1", drumOutput, drumRouting.channel, drumRouting.deviceProfileId, drumRouting.targetId),
     });
   }, [transport, tracks, output, chordOutput, drumOutput, midi1Output, midi2Output, routing.channel, chordRouting.channel, drumRouting.channel, midi1Routing.channel, midi2Routing.channel, unavailable, chordUnavailable, drumUnavailable, midi1Unavailable, midi2Unavailable, collision]);
   useEffect(() => {
@@ -694,8 +705,10 @@ const Preview = forwardRef<PreviewHandle, {
     {patternPane ? createPortal(patternControls, patternPane) : patternControls}
     {drumDownloadPane ? createPortal(drumDownload, drumDownloadPane) : drumDownload}
     {allDownloadPane ? createPortal(allDownload, allDownloadPane) : allDownload}
+    {portable && <p className="hint">Imported document tracks are read-only in the preview. Generate a new sketch to use track generation actions.</p>}
     <PianoRoll pkg={pkg} transport={transport} playbackState={state} chordNotes={readyChords?.notes ?? []} drumNotes={drumNotes}
-      workflow={{ content: legacyContentFromTrackDocuments(tracks), busy: generating, disabled: disabled || !readyChords || !!readyChords.error,
+      documentTracks={portable ? tracks : undefined}
+      workflow={portable ? undefined : { content: legacyContentFromTrackDocuments(tracks), busy: generating, disabled: disabled || !readyChords || !!readyChords.error,
         patternSelected: !!selectedPattern, generate: generateTrack }} />
   </>;
 });

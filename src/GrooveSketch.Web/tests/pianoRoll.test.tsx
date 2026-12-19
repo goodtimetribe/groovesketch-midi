@@ -165,7 +165,7 @@ describe("piano roll", () => {
   });
 
   it("keeps track selection and mute controls in the piano roll toolbar", () => {
-    const roll = container.querySelector('section[aria-label="Note View"]')!;
+    const roll = container.querySelector('section[aria-label="Piano roll"]')!;
     expect(roll.classList.contains("card")).toBe(true);
     const canvas = roll.querySelector(".roll-canvas")!;
     const sections = roll.querySelector('[aria-label="Arrangement sections"]')!;

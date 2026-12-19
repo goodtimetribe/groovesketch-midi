@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { PlaybackState, PlaybackTransport } from "./playback";
-import { createTracks, rgba, trackNoteColor, tracksForRendering, type TrackViewModel } from "./trackView";
-import { trackDocumentsFromLegacy, type LegacyMelodicContent } from "./trackDocuments";
+import { createDocumentTrackViews, createTracks, rgba, trackNoteColor, tracksForRendering, type TrackViewModel } from "./trackView";
+import { trackDocumentsFromLegacy, type LegacyMelodicContent, type TrackDocuments } from "./trackDocuments";
 import { hardwareTracks, melodicTrackIds, type MelodicTrackId } from "./hardwareTracks";
 import { actionDescriptionForRole, actionLabel, actionsForRole, roleLabel, actionButtonLabel,
   type ActionableRole, type TrackAction } from "./trackActions";
@@ -13,9 +13,10 @@ type Workflow = { content: LegacyMelodicContent; busy: boolean; disabled: boolea
 interface Props {
   pkg: GenerationPackage; transport: PlaybackTransport; playbackState: PlaybackState; chordNotes: NoteData[]; drumNotes?: NoteData[];
   workflow?: Workflow;
+  documentTracks?: TrackDocuments;
 }
 
-export default function PianoRoll({ pkg, transport, playbackState, chordNotes, drumNotes, workflow }: Props) {
+export default function PianoRoll({ pkg, transport, playbackState, chordNotes, drumNotes, workflow, documentTracks }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
   const [startBar, setStartBar] = useState(0);
@@ -24,18 +25,32 @@ export default function PianoRoll({ pkg, transport, playbackState, chordNotes, d
   const [visibility, setVisibility] = useState<Record<string, boolean>>({});
   const [quickConfirmation, setQuickConfirmation] = useState<string | null>(null);
   const [focus, setFocus] = useState(workflow ? "synth1" : "bass");
-  const tracks = useMemo(() => createTracks(pkg, chordNotes, visibility, drumNotes, workflow?.content), [pkg, chordNotes, visibility, drumNotes, workflow?.content]);
+  const wasDocument = useRef(false);
+  const tracks = useMemo(() => documentTracks
+    ? createDocumentTrackViews(documentTracks, visibility)
+    : createTracks(pkg, chordNotes, visibility, drumNotes, workflow?.content), [pkg, chordNotes, visibility, drumNotes, workflow?.content, documentTracks]);
   const workflowTracks = useMemo(() => workflow ? trackDocumentsFromLegacy(workflow.content) : [], [workflow]);
   const rendering = useMemo(() => tracksForRendering(tracks, focus), [tracks, focus]);
   const notes = useMemo(() => rendering.flatMap(({ track }) => track.notes), [rendering]);
   const sections = pkg.effectiveConfiguration.sections;
-  const totalBars = sections.reduce((total, section) => total + section.bars, 0);
+  const sectionBars = sections.reduce((total, section) => total + section.bars, 0);
+  const totalBars = documentTracks
+    ? Math.max(sectionBars, Math.ceil(documentTracks.reduce((end, track) => track.notes.reduce(
+      (trackEnd, note) => Math.max(trackEnd, note.startBeat + note.durationBeats), end), 0) / 4))
+    : sectionBars;
   const maxStart = Math.max(0, totalBars - barsVisible);
   const start = Math.min(startBar, maxStart);
   const low = notes.length ? Math.max(0, notes.reduce((a, n) => Math.min(a, n.midiNote), 127) - 1) : 35;
   const high = notes.length ? Math.min(127, notes.reduce((a, n) => Math.max(a, n.midiNote), 0) + 1) : 48;
 
-  useEffect(() => { setStartBar(0); setSelected(null); setQuickConfirmation(null); }, [pkg]);
+  useEffect(() => {
+    setStartBar(0); setSelected(null); setQuickConfirmation(null);
+    if (documentTracks || wasDocument.current) {
+      setFocus(documentTracks ? documentTracks[0]?.id ?? "" : workflow ? "synth1" : "bass");
+      setVisibility({});
+    }
+    wasDocument.current = !!documentTracks;
+  }, [pkg]);
   useEffect(() => {
     if (playbackState === "stopped") setStartBar(0);
   }, [playbackState]);
@@ -162,8 +177,8 @@ export default function PianoRoll({ pkg, transport, playbackState, chordNotes, d
     workflow?.generate(target, role, action);
     setQuickConfirmation(null);
   };
-  return <section className="roll card" aria-label="Note View">
-    <div className="section-title"><div><p className="eyebrow">NOTE VIEW</p><h2>Piano roll</h2></div></div>
+  return <section className="roll card" aria-label="Piano roll">
+    <h2 className="eyebrow">Piano roll</h2>
     <div className="roll-canvas">
       <canvas ref={canvas} aria-hidden="true" />
       <div ref={playhead} className="playhead" aria-hidden="true" />
@@ -208,7 +223,8 @@ export default function PianoRoll({ pkg, transport, playbackState, chordNotes, d
           <label className="roll-track-toggle" title={`Toggle ${track.name} playback`}>
             <input type="checkbox" aria-label={`Enable ${track.name}`} checked={track.visible} onChange={(event) => {
               const enabled = event.target.checked;
-              transport.setTrackEnabled(track.kind === "drumGroup" ? "drums" : track.hardwareTrackId, enabled);
+              if (documentTracks && track.kind === "track") transport.setDocumentTrackEnabled(track.id, enabled);
+              else transport.setTrackEnabled(track.kind === "drumGroup" ? "drums" : track.hardwareTrackId, enabled);
               setVisibility((old) => ({ ...old, [track.id]: enabled }));
             }} />
             <span className="track-indicator" style={{ background: track.indicator }} aria-hidden="true" />

@@ -21,17 +21,17 @@ p { line-height: 1.55; }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .app { max-width: 1800px; height: 100vh; height: 100dvh; margin: auto; display: flex; flex-direction: column; }
 .app-content { flex: 1 1 0; min-height: 0; overflow-y: auto; container-type: size; }
-.topbar { display: flex; justify-content: space-between; align-items: center; padding: 14px 24px; border-bottom: 1px solid #283345; gap: 20px; }
+.topbar { display: flex; justify-content: space-between; align-items: center; padding: 10px 24px; gap: 20px; }
 .topbar nav, .actions, .inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.topbar nav > .sketch-action > button, .topbar nav > .workspace-menu > button { padding: 7px 12px; font-size: .875rem; }
 .sketch-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .sketch-settings-status { color: #ffdfa3; font-size: .85rem; font-weight: 600; }
 .sketch-settings-status:empty { display: none; }
-.download-split { position: relative; display: inline-flex; }
-.download-split > button:first-child { border-radius: 7px 0 0 7px; }
-.download-split > .download-toggle { border-radius: 0 7px 7px 0; border-left: 1px solid #326c5c; padding: 9px 10px; }
-.download-options { position: absolute; z-index: 5; top: calc(100% + 6px); right: 0; width: min(300px, calc(100vw - 32px)); padding: 6px; border: 1px solid #3c4a60; border-radius: 7px; background: #1c2534; box-shadow: 0 8px 26px #0008; }
-.download-options button { width: 100%; text-align: left; border: 0; background: transparent; }
-.download-options button:hover:not(:disabled) { background: #35445a; }
+.workspace-menu { position: relative; }
+.workspace-menu-options { position: absolute; z-index: 5; top: calc(100% + 6px); right: 0; width: min(300px, calc(100vw - 32px)); padding: 6px; border: 1px solid #3c4a60; border-radius: 7px; background: #1c2534; box-shadow: 0 8px 26px #0008; }
+.workspace-menu-options button { width: 100%; text-align: left; border: 0; background: transparent; }
+.workspace-menu-options button:hover:not(:disabled) { background: #35445a; }
+.workspace-menu-heading { margin: 6px 6px 2px; padding-top: 6px; border-top: 1px solid #3c4a60; color: #abb7c9; font-size: .75rem; font-weight: 600; }
 .eyebrow { color: #76ddbc; font-size: .68rem; font-weight: 700; letter-spacing: .14em; margin-bottom: 6px; }
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 14px 24px 24px; align-items: start; }
 .card { background: #171f2d; border: 1px solid #2b384b; border-radius: 12px; padding: 18px; box-shadow: 0 8px 26px #0002; }
@@ -156,14 +156,14 @@ td, th { padding: 8px; border-bottom: 1px solid #34445a; }
 .dialog p { margin: 12px 0; }
 .dialog > button { margin-top: 18px; }
 @media (max-width: 800px) {
-  .topbar { padding: 12px 16px; align-items: flex-start; }
+  .topbar { padding: 10px 16px; align-items: flex-start; }
   .workspace { grid-template-columns: 1fr; padding: 16px; }
   .settings { position: static; max-height: none; }
   .announcements { padding: 0 16px; }
   .transport-title { display: none; }
   .transport-dock { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
 }
-@media (max-width: 480px) { .topbar { flex-direction: column; } .download-options { left: 0; right: auto; } .card { padding: 16px; } .grid-two { gap: 0 8px; } .dock-region { padding: 8px; } .transport-buttons { gap: 6px; } .transport-buttons button { padding: 7px 9px; } .transport-state { align-self: flex-start; } .transport-volume { flex: 1 1 140px; min-width: 0; } .transport-volume input { width: 80px; } }
+@media (max-width: 480px) { .topbar { flex-direction: column; } .topbar nav { position: relative; } .workspace-menu { position: static; } .workspace-menu-options { left: 0; right: 0; top: 100%; width: auto; } .card { padding: 16px; } .grid-two { gap: 0 8px; } .dock-region { padding: 8px; } .transport-buttons { gap: 6px; } .transport-buttons button { padding: 7px 9px; } .transport-state { align-self: flex-start; } .transport-volume { flex: 1 1 140px; min-width: 0; } .transport-volume input { width: 80px; } }
 @media (max-width: 480px), (max-height: 360px) {
   .dock-region { max-height: none; overflow: visible; padding: 4px 8px; }
   .transport-dock { flex-wrap: wrap; gap: 4px; padding: 4px 6px; }

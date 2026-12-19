@@ -49,6 +49,18 @@ export function createTracks(pkg: GenerationPackage, chordNotes: NoteData[], vis
   ];
 }
 
+export function createDocumentTrackViews(documents: TrackDocuments, visibility: Record<string, boolean>): TrackViewModel[] {
+  return documents.map((track, index) => {
+    const hardwareTrackId = melodicTrackIds[index] ?? "midi2";
+    return {
+      id: track.id, trackId: track.id, name: track.name, kind: "track", hardwareTrackId,
+      role: (track.role as MusicalRole | null) ?? "custom",
+      visible: visibility[track.id] ?? true, notes: track.notes,
+      indicator: `rgb(${hardwareTracks[hardwareTrackId].color.join(", ")})`,
+    };
+  });
+}
+
 export function trackNoteColor(track: TrackViewModel, note: NoteData): RgbColor {
   const id = track.kind === "drumGroup" ? drumTrackForNote(note.midiNote) : track.hardwareTrackId;
   return hardwareTracks[id].color;

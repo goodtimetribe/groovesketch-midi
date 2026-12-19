@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FocusEvent, type FormEvent } from "react";
 import { api, download } from "./api";
 import { initialRequest, isPackage, needsRebuild, randomInitialRequest, replayWithRequest, requestFromPackage, roots, scales } from "./domain";
 import { drumPatterns } from "./drumPatterns";
 import Preview, { type PreviewHandle } from "./Preview";
 import Modal from "./Modal";
-import { importSketchDocument } from "./portableDocumentAdapters";
-import { portableDocumentFilename, portableDocumentJson, readPortableDocumentFile } from "./portableDocumentFiles";
+import { packageFilename } from "./archiveFilename";
+import { exportSketchDocument, importSketchDocument } from "./portableDocumentAdapters";
+import { portableDocumentFilename, readPortableDocumentFile } from "./portableDocumentFiles";
 import { createSketch, type Sketch } from "./sketch";
 import { dimensions, type Behavior, type Dimension, type GenerateRequest, type GenerationPackage, type Progression } from "./types";
 
 type Catalogs = { presets: string[]; progressions: Progression[]; roots: string[]; scales: string[] };
 type Mode = "single" | "arrangement" | "custom";
+type WorkspaceMenu = "document" | "share" | "midi";
 const chordExportChannel = 1; // Zero-based MIDI channel 2, matching the API.
 const message = (error: unknown) => error instanceof Error ? error.message : "Something went wrong.";
 const settingKeys = ["rootNote", "scaleType", "style", "bpm", "bars", "mode", "progression", "seed",
@@ -49,7 +51,7 @@ export default function App() {
   const [patternPane, setPatternPane] = useState<HTMLElement | null>(null);
   const [drumDownloadPane, setDrumDownloadPane] = useState<HTMLElement | null>(null);
   const [allDownloadPane, setAllDownloadPane] = useState<HTMLElement | null>(null);
-  const [downloadsOpen, setDownloadsOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<WorkspaceMenu | null>(null);
   const [patternId, setPatternId] = useState("four-on-the-floor");
   const [sketch, setSketch] = useState<Sketch | null>(null);
   const [trackBusy, setTrackBusy] = useState(false);
@@ -57,7 +59,11 @@ export default function App() {
   const portableDocumentInput = useRef<HTMLInputElement>(null);
   const settingsForm = useRef<HTMLFormElement>(null);
   const preview = useRef<PreviewHandle>(null);
+  const documentMenu = useRef<HTMLDivElement>(null);
+  const shareMenu = useRef<HTMLDivElement>(null);
   const downloads = useRef<HTMLDivElement>(null);
+  const documentToggle = useRef<HTMLButtonElement>(null);
+  const shareToggle = useRef<HTMLButtonElement>(null);
   const downloadsToggle = useRef<HTMLButtonElement>(null);
   const initialFragmentHandled = useRef(false);
   const initialConfigurationSet = useRef(false);
@@ -79,17 +85,23 @@ export default function App() {
 
   useEffect(() => { void loadCatalogs(); }, [loadCatalogs]);
   useEffect(() => {
-    if (!downloadsOpen) return;
+    if (!openMenu) return;
+    const menu = { document: documentMenu, share: shareMenu, midi: downloads }[openMenu];
+    const toggle = { document: documentToggle, share: shareToggle, midi: downloadsToggle }[openMenu];
     const dismiss = (event: PointerEvent) => {
-      if (event.target instanceof Node && !downloads.current?.contains(event.target)) setDownloadsOpen(false);
+      if (event.target instanceof Node && !menu.current?.contains(event.target)) setOpenMenu(null);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setDownloadsOpen(false); downloadsToggle.current?.focus(); }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setOpenMenu(null);
+        toggle.current?.focus();
+      }
     };
     document.addEventListener("pointerdown", dismiss);
     document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", escape); };
-  }, [downloadsOpen]);
+  }, [openMenu]);
   useEffect(() => {
     const handler = (event: BeforeUnloadEvent) => {
       if (dirty || (result && !saved)) { event.preventDefault(); }
@@ -236,14 +248,17 @@ export default function App() {
   const save = () => {
     if (!result) return;
     try {
-      download(new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }), "bassline-package.json");
+      download(new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }), packageFilename(result));
       setSaved(true); setStatus("Package download started. Keep the file to reload it later.");
     } catch (e) { setError(message(e)); }
   };
   const exportDocument = () => {
     if (!sketch) return;
     try {
-      download(new Blob([portableDocumentJson(sketch)], { type: "application/json" }), portableDocumentFilename(sketch));
+      const current = preview.current?.currentSketch();
+      if (!current) throw new Error("The current sketch is not ready to export.");
+      const document = exportSketchDocument(current);
+      download(new Blob([JSON.stringify(document, null, 2)], { type: "application/json" }), portableDocumentFilename(document));
       setStatus("GrooveSketch document download started.");
     } catch (e) { setError(message(e)); }
   };
@@ -264,9 +279,19 @@ export default function App() {
     event.target.value = "";
     if (!file || !confirmReplacement()) return;
     void run("Loading GrooveSketch document", async () => {
+      let parsed: unknown;
+      try {
+        parsed = await readPortableDocumentFile(file);
+      } catch (e) {
+        throw new Error(portableDocumentError(e));
+      }
+      if (isPackage(parsed) && !("format" in parsed)) {
+        accept(await api.replay(parsed), "Generation package loaded and replayed. Preview tracks and edits are not included.");
+        return;
+      }
       let prepared: Sketch;
       try {
-        prepared = importSketchDocument(await readPortableDocumentFile(file));
+        prepared = importSketchDocument(parsed);
       } catch (e) {
         throw new Error(portableDocumentError(e));
       }
@@ -311,10 +336,14 @@ export default function App() {
       setStatus("MIDI download started. Open it in your DAW to audition.");
     });
   };
-  const closeDownloads = () => {
-    setDownloadsOpen(false);
-    downloadsToggle.current?.focus();
+  const closeMenu = (menu: WorkspaceMenu) => {
+    setOpenMenu(null);
+    ({ document: documentToggle, share: shareToggle, midi: downloadsToggle })[menu].current?.focus();
   };
+  const leaveMenu = (event: FocusEvent<HTMLDivElement>) => {
+    if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpenMenu(null);
+  };
+  const closeDownloads = () => closeMenu("midi");
 
   const activeSection = draftPackage?.effectiveConfiguration.sections[sectionIndex];
   const sketchSettingsChanged = !!sketch && sketch.pkg === result && (
@@ -340,26 +369,37 @@ export default function App() {
             {sketchSettingsChanged && <><span aria-hidden="true">●</span> Settings Changed</>}
           </span>
         </div>
-        <button type="button" disabled={!result || !!busy} onClick={save}>Save package</button>
-        <button type="button" disabled={!sketch || !!busy} onClick={exportDocument}>Export document</button>
-        <button type="button" disabled={!!busy} onClick={() => portableDocumentInput.current?.click()}>Import document</button>
-        <input ref={portableDocumentInput} type="file" accept=".groovesketch.json,.json,application/json" hidden onChange={loadPortableDocument} />
-        <button type="button" disabled={!result || !!busy} onClick={share}>Share</button>
-        <div className="download-split" ref={downloads}>
-          <button type="button" disabled={!result || !!busy} onClick={() => { setDownloadsOpen(false); renderMidi(true); }}>Download Bass + Chords MIDI</button>
-          <button type="button" className="download-toggle" ref={downloadsToggle} aria-label="More MIDI downloads"
-            aria-expanded={downloadsOpen} aria-controls="download-options" onClick={() => setDownloadsOpen((open) => !open)}>
-            <span aria-hidden="true">▾</span>
-          </button>
-          <div id="download-options" className="download-options" hidden={!downloadsOpen}>
+        <div className="workspace-menu" ref={documentMenu} onBlur={leaveMenu}>
+          <button type="button" ref={documentToggle} aria-expanded={openMenu === "document"} aria-controls="document-options"
+            onClick={() => setOpenMenu((current) => current === "document" ? null : "document")}>Document <span aria-hidden="true">▾</span></button>
+          <div id="document-options" className="workspace-menu-options" hidden={openMenu !== "document"}>
+            <button type="button" disabled={!sketch || !!busy || trackBusy} onClick={() => { closeMenu("document"); exportDocument(); }}>Export document</button>
+            <button type="button" disabled={!!busy} onClick={() => { closeMenu("document"); portableDocumentInput.current?.click(); }}>Import document</button>
+            <input ref={portableDocumentInput} type="file" accept=".groovesketch.json,.json,application/json" hidden onChange={loadPortableDocument} />
+            <p className="workspace-menu-heading">Bassline package</p>
+            <button type="button" disabled={!result || !!busy} onClick={() => { closeMenu("document"); save(); }}>Save package</button>
+            <button type="button" disabled={!!busy} onClick={() => { closeMenu("document"); fileInput.current?.click(); }}>Load package</button>
+            <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={loadFile} />
+          </div>
+        </div>
+        <div className="workspace-menu" ref={shareMenu} onBlur={leaveMenu}>
+          <button type="button" ref={shareToggle} aria-expanded={openMenu === "share"} aria-controls="share-options"
+            onClick={() => setOpenMenu((current) => current === "share" ? null : "share")}>Share <span aria-hidden="true">▾</span></button>
+          <div id="share-options" className="workspace-menu-options" hidden={openMenu !== "share"}>
+            <button type="button" disabled={!result || !!busy} onClick={() => { closeMenu("share"); share(); }}>Create share code</button>
+            <button type="button" disabled={!!busy} onClick={() => { closeMenu("share"); setLoadOpen(true); }}>Load share code</button>
+          </div>
+        </div>
+        <div className="workspace-menu" ref={downloads} onBlur={leaveMenu}>
+          <button type="button" ref={downloadsToggle} aria-label="MIDI downloads" aria-expanded={openMenu === "midi"}
+            aria-controls="download-options" onClick={() => setOpenMenu((current) => current === "midi" ? null : "midi")}>MIDI <span aria-hidden="true">▾</span></button>
+          <div id="download-options" className="workspace-menu-options" hidden={openMenu !== "midi"}>
+            <button type="button" disabled={!result || !!busy} onClick={() => { closeDownloads(); renderMidi(true); }}>Download Bass + Chords MIDI</button>
             <button type="button" disabled={!result || !!busy} onClick={() => { closeDownloads(); renderMidi(false); }}>Download Bass MIDI</button>
             <div ref={setAllDownloadPane}>{!result && <button type="button" disabled>Download All Tracks MIDI (Circuit Tracks)</button>}</div>
             <div ref={setDrumDownloadPane}>{!result && <button type="button" disabled>Download Circuit Tracks Drum MIDI</button>}</div>
           </div>
         </div>
-        <button type="button" disabled={!!busy} onClick={() => fileInput.current?.click()}>Load package</button>
-        <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={loadFile} />
-        <button type="button" disabled={!!busy} onClick={() => setLoadOpen(true)}>Load code</button>
       </nav>
     </header>
     <div className="announcements" aria-live="polite">
@@ -410,9 +450,9 @@ export default function App() {
           <section className="sound-module" aria-labelledby="music-heading">
           <h3 id="music-heading">Music</h3>
           <div className="parameter-grid">
-            <label>Root note<select value={request.rootNote} onChange={(e) => update("rootNote", e.target.value)}>{catalogs?.roots.map((x) => <option key={x}>{x}</option>)}</select></label>
-            <label>Scale<select value={request.scaleType} onChange={(e) => update("scaleType", e.target.value)}>{catalogs?.scales.map((x) => <option key={x}>{x}</option>)}</select></label>
-            <label>Style<select value={request.style} onChange={(e) => update("style", e.target.value)}>{catalogs?.presets.map((x) => <option key={x}>{x}</option>)}</select></label>
+            <label>Root note<select value={request.rootNote} onChange={(e) => update("rootNote", e.target.value)}>{!catalogs?.roots.includes(request.rootNote) && <option>{request.rootNote}</option>}{catalogs?.roots.map((x) => <option key={x}>{x}</option>)}</select></label>
+            <label>Scale<select value={request.scaleType} onChange={(e) => update("scaleType", e.target.value)}>{!catalogs?.scales.includes(request.scaleType) && <option>{request.scaleType}</option>}{catalogs?.scales.map((x) => <option key={x}>{x}</option>)}</select></label>
+            <label>Style<select value={request.style} onChange={(e) => update("style", e.target.value)}>{!catalogs?.presets.includes(request.style) && <option>{request.style}</option>}{catalogs?.presets.map((x) => <option key={x}>{x}</option>)}</select></label>
           </div>
           <label>Progression<select value={request.progression ?? ""} onChange={(e) => update("progression", e.target.value || null)}>
             <option value="">Random for scale</option>
@@ -432,7 +472,7 @@ export default function App() {
           {mode === "custom" && <div className="custom-sections"><h3>Sections</h3>
             {request.sections?.map((section, index) => <div className="section-editor" key={index}>
               <label>Name<input required value={section.name} onChange={(e) => updateCustom(index, { name: e.target.value })} /></label>
-              <label>Style<select value={section.style} onChange={(e) => updateCustom(index, { style: e.target.value })}>{catalogs?.presets.map((x) => <option key={x}>{x}</option>)}</select></label>
+              <label>Style<select value={section.style} onChange={(e) => updateCustom(index, { style: e.target.value })}>{!catalogs?.presets.includes(section.style) && <option>{section.style}</option>}{catalogs?.presets.map((x) => <option key={x}>{x}</option>)}</select></label>
               <label>Bars<input type="number" min="1" max="512" required value={section.bars} onChange={(e) => updateCustom(index, { bars: e.target.valueAsNumber })} /></label>
               <button type="button" disabled={index === 0} onClick={() => moveCustom(index, -1)} aria-label={`Move ${section.name} up`}>↑</button>{" "}
               <button type="button" disabled={index === request.sections!.length - 1} onClick={() => moveCustom(index, 1)} aria-label={`Move ${section.name} down`}>↓</button>{" "}

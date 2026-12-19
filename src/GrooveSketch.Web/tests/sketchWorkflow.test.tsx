@@ -2,6 +2,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import extensibleDocument from "../../../tests/fixtures/documents/extensible-tracks-v1.json";
+import generatedDocument from "../../../tests/fixtures/documents/generated-v1.json";
+import minimalDocument from "../../../tests/fixtures/documents/minimal-v1.json";
 import App from "../src/App";
 import * as allTracksMidi from "../src/allTracksMidi";
 import * as apiModule from "../src/api";
@@ -123,6 +126,139 @@ afterEach(async () => {
   sessionStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it.each([
+  ["empty", minimalDocument],
+  ["generated", generatedDocument],
+  ["extensible", {
+    ...extensibleDocument,
+    tracks: [...extensibleDocument.tracks, { id: "extra", name: "Extra Track", role: null, notes: [] }],
+  }],
+])("loads a %s portable document into the real preview", async (_name, document) => {
+  const loadTracks = vi.spyOn(PlaybackTransport.prototype, "loadTracks");
+  const input = container.querySelector<HTMLInputElement>('input[accept*=".groovesketch.json"]')!;
+  const file = new File([JSON.stringify(document)], "sketch.groovesketch.json", { type: "application/json" });
+  Object.defineProperty(input, "files", { configurable: true, value: [file] });
+
+  await act(async () => {
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+
+  expect(container.querySelector(".announcements")?.textContent).toContain("GrooveSketch document loaded.");
+  expect(container.querySelector("h1")?.textContent).toBe("GrooveSketch MIDI");
+  expect(container.querySelector<HTMLInputElement>('input[type="number"][min="30"]')?.value)
+    .toBe(String(document.musical.tempoBpm));
+  if ("style" in document.musical) expect(selectElement("Style").value).toBe(document.musical.style);
+  if ("key" in document.musical) expect(selectElement("Root note").value).toBe(document.musical.key);
+  if ("scale" in document.musical) expect(selectElement("Scale").value).toBe(document.musical.scale);
+  expect(loadTracks.mock.calls.at(-1)?.[2].map((track) => track.id))
+    .toEqual(document.tracks.map((track) => track.id));
+  for (const track of document.tracks) expect(container.querySelector(".roll")?.textContent).toContain(track.name);
+  expect(api.replay).not.toHaveBeenCalled();
+  expect(api.combinedMidi).not.toHaveBeenCalled();
+});
+
+it("shows and mutes imported tracks independently, including reserved-looking IDs and late notes", async () => {
+  const enabled = vi.spyOn(PlaybackTransport.prototype, "setDocumentTrackEnabled");
+  const document = {
+    ...minimalDocument,
+    tracks: [
+      { id: "drums", name: "First Drums", role: "drums", notes: [{ midiNote: 36, startBeat: 20, durationBeats: 1, velocity: 100 }] },
+      ...Array.from({ length: 4 }, (_, index) => ({
+        id: index === 3 ? "synth1" : `track-${index}`,
+        name: `Track ${index}`, role: null,
+        notes: [{ midiNote: 60 + index, startBeat: 0, durationBeats: 1, velocity: 90 }],
+      })),
+    ],
+  };
+  const input = container.querySelector<HTMLInputElement>('input[accept*=".groovesketch.json"]')!;
+  Object.defineProperty(input, "files", { configurable: true, value: [
+    new File([JSON.stringify(document)], "sketch.groovesketch.json", { type: "application/json" }),
+  ] });
+
+  await act(async () => {
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+
+  expect(container.querySelector(".roll")?.textContent).toContain("Bars 1–6 of 6");
+  expect(container.querySelector(".roll")?.textContent).toContain("Visible notes (5)");
+  await act(async () => container.querySelector<HTMLInputElement>('input[aria-label="Enable Track 3"]')!.click());
+  expect(enabled).toHaveBeenLastCalledWith("synth1", false);
+  expect(container.querySelector(".roll")?.textContent).toContain("Visible notes (4)");
+  await act(async () => container.querySelector<HTMLInputElement>('input[aria-label="Enable First Drums"]')!.click());
+  expect(enabled).toHaveBeenLastCalledWith("drums", false);
+  expect(container.querySelector(".roll")?.textContent).toContain("Visible notes (3)");
+});
+
+it("reopens a document exported from a generated sketch with its drums and configuration", async () => {
+  const download = vi.spyOn(apiModule, "download").mockImplementation(() => {});
+  const loadTracks = vi.spyOn(PlaybackTransport.prototype, "loadTracks");
+  await act(async () => button("Generate Sketch").click());
+  const rootNote = selectElement("Root note").value;
+  const scale = selectElement("Scale").value;
+  const style = selectElement("Style").value;
+  const tempo = container.querySelector<HTMLInputElement>('input[type="number"][min="30"]')!.value;
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-controls="document-options"]')!.click());
+  await act(async () => button("Export document").click());
+  const [blob, filename] = download.mock.calls[0];
+  const input = container.querySelector<HTMLInputElement>('input[accept*=".groovesketch.json"]')!;
+  Object.defineProperty(input, "files", { configurable: true, value: [
+    new File([blob], filename, { type: "application/json" }),
+  ] });
+
+  await act(async () => {
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+
+  expect(container.querySelector(".announcements")?.textContent).toContain("GrooveSketch document loaded.");
+  expect(selectElement("Root note").value).toBe(rootNote);
+  expect(selectElement("Scale").value).toBe(scale);
+  expect(selectElement("Style").value).toBe(style);
+  expect(container.querySelector<HTMLInputElement>('input[type="number"][min="30"]')!.value).toBe(tempo);
+  expect(loadTracks.mock.calls.at(-1)?.[2].map((track) => track.name))
+    .toEqual(["Bass", "Chords", "Lead", "Pad", "Drums"]);
+  expect(container.querySelector(".roll")?.textContent).toContain("Drums");
+  expect(api.replay).not.toHaveBeenCalled();
+  expect(api.combinedMidi).toHaveBeenCalledOnce();
+});
+
+it("exports the current preview notes and applied drum pattern", async () => {
+  const download = vi.spyOn(apiModule, "download").mockImplementation(() => {});
+  const load = vi.spyOn(PlaybackTransport.prototype, "load");
+  const setDrumNotes = vi.spyOn(PlaybackTransport.prototype, "setDrumNotes");
+  await number("Seed", 123);
+  await number("Bars", 1);
+  await act(async () => button("Generate Sketch").click());
+  const replacement = { note: "G5", midiNote: 79, startBeat: 0.5, durationBeats: 1.5, velocity: 99 };
+  vi.mocked(api.melody).mockResolvedValueOnce([replacement]);
+  await select("Focus", "midi1");
+  await clickTrackButton("Generate Melody");
+  await select("Drum pattern", "half-time");
+  await clickTrackButton("Apply Pattern");
+  const lastLoad = load.mock.calls.at(-1)!;
+  expect(lastLoad[3]!.midi1).toEqual([replacement]);
+  const drumNotes = setDrumNotes.mock.calls.at(-1)![0];
+  expect(drumNotes).not.toEqual(lastLoad[2]);
+
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-controls="document-options"]')!.click());
+  await act(async () => button("Export document").click());
+  const blob = download.mock.calls[0][0];
+  const text = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+  const document = JSON.parse(text);
+  expect(document.tracks.find((track: { id: string }) => track.id === "track-lead").notes)
+    .toEqual([{ midiNote: 79, startBeat: 0.5, durationBeats: 1.5, velocity: 99 }]);
+  expect(document.tracks.find((track: { id: string }) => track.id === "track-drums").notes)
+    .toEqual(drumNotes.map(({ midiNote, startBeat, durationBeats, velocity }) =>
+      ({ midiNote, startBeat, durationBeats, velocity })));
 });
 
 it("generates and plays a complete sketch immediately on first load", async () => {
@@ -365,7 +501,7 @@ it("uses the selected pattern and generates every track using the same settings 
   expect(drums.contains(button("Clear Drums"))).toBe(true);
   expect(container.querySelector("nav")!.contains(button("Download Circuit Tracks Drum MIDI"))).toBe(true);
   expect(drums.contains(button("Download Circuit Tracks Drum MIDI"))).toBe(false);
-  expect(container.querySelector('[aria-label="Note View"]')!.contains(selectElement("Drum pattern"))).toBe(false);
+  expect(container.querySelector('[aria-label="Piano roll"]')!.contains(selectElement("Drum pattern"))).toBe(false);
   expect(container.textContent).toContain("Visible notes (18)");
   expect(selectElement("Drum pattern").value).toBe("four-on-the-floor");
   expect(container.textContent).toContain("Use All Tracks MIDI to export the current sketch");
@@ -380,7 +516,7 @@ it("downloads the applied drum pattern from the header and disables it after cle
   await number("Bars", 1);
   await select("Drum pattern", "four-on-the-floor");
   await act(async () => button("Generate Sketch").click());
-  const toggle = container.querySelector<HTMLButtonElement>('[aria-label="More MIDI downloads"]')!;
+  const toggle = container.querySelector<HTMLButtonElement>('[aria-label="MIDI downloads"]')!;
   const download = vi.spyOn(apiModule, "download").mockImplementation(() => {});
   await act(async () => toggle.click());
   expect(button("Download Circuit Tracks Drum MIDI").disabled).toBe(false);
@@ -406,7 +542,7 @@ it("exports current hardware-track content and the applied drums from the downlo
   await act(async () => synth1Visibility.click());
   const create = vi.spyOn(allTracksMidi, "createAllTracksMidi");
   const download = vi.spyOn(apiModule, "download").mockImplementation(() => {});
-  const toggle = container.querySelector<HTMLButtonElement>('[aria-label="More MIDI downloads"]')!;
+  const toggle = container.querySelector<HTMLButtonElement>('[aria-label="MIDI downloads"]')!;
   await act(async () => toggle.click());
   expect(button(action).disabled).toBe(false);
   await act(async () => button(action).click());
@@ -427,7 +563,7 @@ it("reports an all-tracks export failure without downloading", async () => {
   await act(async () => button("Generate Sketch").click());
   vi.spyOn(allTracksMidi, "createAllTracksMidi").mockImplementation(() => { throw new Error("Invalid track notes."); });
   const download = vi.spyOn(apiModule, "download").mockImplementation(() => {});
-  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="More MIDI downloads"]')!.click());
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="MIDI downloads"]')!.click());
   await act(async () => button("Download All Tracks MIDI (Circuit Tracks)").click());
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("Invalid track notes.");
   expect(download).not.toHaveBeenCalled();
@@ -486,7 +622,7 @@ it("rejects incomplete generated bass instead of creating a partial sketch", asy
   vi.mocked(api.generate).mockResolvedValueOnce({ ...packageFor({ ...initialRequest, seed: 123 }), notes: [] });
   await act(async () => button("Generate Sketch").click());
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("bass notes were missing");
-  expect(container.querySelector('[aria-label="Note View"]')).toBeNull();
+  expect(container.querySelector('[aria-label="Piano roll"]')).toBeNull();
   expect(vi.mocked(api.melody)).not.toHaveBeenCalled();
 });
 

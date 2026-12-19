@@ -2,13 +2,28 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import extensibleDocument from "../../../tests/fixtures/documents/extensible-tracks-v1.json";
+import generatedDocument from "../../../tests/fixtures/documents/generated-v1.json";
 import minimalDocument from "../../../tests/fixtures/documents/minimal-v1.json";
 import App from "../src/App";
 import * as apiModule from "../src/api";
 import { initialRequest } from "../src/domain";
+import { packageFilename } from "../src/archiveFilename";
+import { parsePortableDocument } from "../src/portableDocument";
+import { portableDocumentFilename } from "../src/portableDocumentFiles";
+import type { PreviewHandle } from "../src/Preview";
+import type { Sketch } from "../src/sketch";
 import type { GenerationPackage } from "../src/types";
 
-vi.mock("../src/Preview", () => ({ default: () => null }));
+vi.mock("../src/Preview", async () => {
+  const { forwardRef, useImperativeHandle } = await import("react");
+  return {
+    default: forwardRef<PreviewHandle, { sketch?: Sketch | null }>(function MockPreview({ sketch }, ref) {
+      useImperativeHandle(ref, () => ({ stop() {}, currentSketch: () => sketch ?? null }), [sketch]);
+      return null;
+    }),
+  };
+});
 
 const pkg: GenerationPackage = {
   version: 1, engineVersion: "1.0.0", seed: 7, notes: [], statistics: null,
@@ -37,6 +52,14 @@ async function generate() {
   await act(async () => {
     container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   });
+}
+
+async function chooseMenuAction(menuId: string, name: string) {
+  const toggle = container.querySelector<HTMLButtonElement>(`[aria-controls="${menuId}"]`)!;
+  if (toggle.getAttribute("aria-expanded") !== "true") await act(async () => toggle.click());
+  expect(container.querySelector<HTMLElement>(`#${menuId}`)!.hidden).toBe(false);
+  await act(async () => button(name).click());
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
 }
 
 async function uploadPortableDocument(value: unknown, name = "document.groovesketch.json", raw = false) {
@@ -184,16 +207,25 @@ describe("MIDI export actions", () => {
 
   it("groups document actions and shows the generated summary in the playback sidebar", async () => {
     const nav = container.querySelector("nav")!;
-    expect([...nav.querySelectorAll("button")].map((item) => item.textContent)).toEqual([
-      "Generate Sketch", "Save package", "Export document", "Import document", "Share", "Download Bass + Chords MIDI", "▾", "Download Bass MIDI", "Download All Tracks MIDI (Circuit Tracks)", "Download Circuit Tracks Drum MIDI", "Load package", "Load code",
+    expect([...nav.querySelectorAll(".workspace-menu > button")].map((item) => item.textContent)).toEqual([
+      "Document ▾", "Share ▾", "MIDI ▾",
     ]);
+    for (const [id, names] of [
+      ["document-options", ["Export document", "Import document", "Save package", "Load package"]],
+      ["share-options", ["Create share code", "Load share code"]],
+      ["download-options", ["Download Bass + Chords MIDI", "Download Bass MIDI"]],
+    ] as const) {
+      const options = nav.querySelector<HTMLElement>(`#${id}`)!;
+      expect(options.hidden).toBe(true);
+      for (const name of names) expect(options.contains(button(name))).toBe(true);
+    }
     expect(nav.querySelectorAll(".primary")).toHaveLength(1);
     expect(nav.querySelector(".primary")?.textContent).toBe("Generate Sketch");
     expect(container.querySelector("h1")?.textContent).toBe("GrooveSketch MIDI");
     expect(button("Save package").disabled).toBe(true);
     await generate();
     expect(button("Save package").disabled).toBe(false);
-    expect(button("Share").disabled).toBe(false);
+    expect(button("Create share code").disabled).toBe(false);
     const settings = container.querySelector(".sound-settings")!;
     const summary = container.querySelector("aside .result-summary")!;
     expect(settings.querySelector(".result-summary")).toBeNull();
@@ -223,17 +255,86 @@ describe("MIDI export actions", () => {
     expect(container.querySelector(".announcements")?.textContent).toContain("GrooveSketch document loaded.");
     expect(button("Export document").disabled).toBe(false);
 
-    await act(async () => button("Export document").click());
+    await chooseMenuAction("document-options", "Export document");
 
     expect(download).toHaveBeenCalledOnce();
     const [blob, filename] = download.mock.calls[0];
-    expect(filename).toBe("groovesketch-0.groovesketch.json");
+    expect(filename).toMatch(/^groovesketch-document-custom-c-major-120bpm-seed-unknown-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z\.groovesketch\.json$/);
     expect(blob.type).toBe("application/json");
     expect(JSON.parse(await blobText(blob))).toMatchObject({
       format: "groovesketch.document",
       version: 1,
       tracks: [],
     });
+  });
+
+  it("saves the package with descriptive metadata and a timestamp in its filename", async () => {
+    const download = vi.spyOn(apiModule, "download").mockImplementation(() => {});
+    await generate();
+
+    await chooseMenuAction("document-options", "Save package");
+
+    expect(download).toHaveBeenCalledOnce();
+    const [blob, filename] = download.mock.calls[0];
+    expect(filename).toMatch(/^groovesketch-package-acid-a-minor-140bpm-seed-7-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z\.json$/);
+    expect(JSON.parse(await blobText(blob))).toEqual(pkg);
+  });
+
+  it("imports a saved package via the document control using package replay", async () => {
+    const download = vi.spyOn(apiModule, "download").mockImplementation(() => {});
+    await generate();
+    await chooseMenuAction("document-options", "Save package");
+    const [blob, filename] = download.mock.calls[0];
+    fetchMock.mockImplementationOnce((path: string) => {
+      expect(path).toBe("/api/package/regenerate");
+      return Promise.resolve(json(pkg));
+    });
+
+    await uploadPortableDocument(await blobText(blob), filename, true);
+
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/package/regenerate", expect.objectContaining({
+      body: JSON.stringify(pkg),
+    }));
+    expect(container.querySelector(".announcements")?.textContent)
+      .toContain("Generation package loaded and replayed. Preview tracks and edits are not included.");
+  });
+
+  it("keeps the existing sketch when a package replay fails", async () => {
+    const download = vi.spyOn(apiModule, "download").mockImplementation(() => {});
+    await uploadPortableDocument(extensibleDocument);
+    fetchMock.mockResolvedValueOnce(json({ error: "Package is invalid." }, 400));
+
+    await uploadPortableDocument(pkg);
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Package is invalid.");
+    await chooseMenuAction("document-options", "Export document");
+    expect(JSON.parse(await blobText(download.mock.calls[0][0])).tracks).toEqual(extensibleDocument.tracks);
+  });
+
+  it("sanitizes package filename metadata and distinguishes save times", () => {
+    const unusual = {
+      ...pkg,
+      seed: -42,
+      effectiveConfiguration: { ...pkg.effectiveConfiguration, style: "Acid / House", rootNote: "C#", scaleType: "Major Pentatonic" },
+    };
+    const first = packageFilename(unusual, new Date("2026-12-19T17:00:00.001Z"));
+    const second = packageFilename(unusual, new Date("2026-12-19T17:00:00.002Z"));
+
+    expect(first).toBe("groovesketch-package-acid-house-csharp-major-pentatonic-140bpm-seed--42-2026-12-19T17-00-00-001Z.json");
+    expect(second).not.toBe(first);
+  });
+
+  it("uses document metadata and provenance for descriptive portable filenames", () => {
+    const savedAt = new Date("2026-12-19T17:00:00.001Z");
+    const generated = parsePortableDocument(generatedDocument);
+    generated.musical.key = "C#";
+    generated.musical.style = "Acid / House";
+
+    expect(portableDocumentFilename(generated, savedAt))
+      .toBe("groovesketch-document-acid-house-csharp-minor-126bpm-seed-12345-2026-12-19T17-00-00-001Z.groovesketch.json");
+    const noProvenance = parsePortableDocument(extensibleDocument);
+    expect(portableDocumentFilename(noProvenance, savedAt))
+      .toBe("groovesketch-document-custom-c-major-110bpm-seed-unknown-2026-12-19T17-00-00-001Z.groovesketch.json");
   });
 
   it("rejects malformed portable document files without replacing the current sketch", async () => {
@@ -244,6 +345,47 @@ describe("MIDI export actions", () => {
 
     expect(container.querySelector(".result-summary")?.textContent).toBe(before);
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("not valid JSON");
+
+    await uploadPortableDocument({
+      ...minimalDocument,
+      tracks: [{ id: "invalid", name: "Invalid", role: null, notes: [
+        { midiNote: 128, startBeat: 0, durationBeats: 1, velocity: 100 },
+      ] }],
+    });
+
+    expect(container.querySelector(".result-summary")?.textContent).toBe(before);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("not a valid GrooveSketch document");
+  });
+
+  it.each([
+    ["generated", generatedDocument],
+    ["extensible tracks", extensibleDocument],
+  ] as const)("round-trips the %s fixture through the document file controls", async (_name, source) => {
+    const download = vi.spyOn(apiModule, "download").mockImplementation(() => {});
+
+    await uploadPortableDocument(source);
+    await chooseMenuAction("document-options", "Export document");
+
+    const firstExport = JSON.parse(await blobText(download.mock.calls[0][0])) as {
+      tracks: unknown;
+      provenance?: unknown;
+    };
+    expect(firstExport.tracks).toEqual(source.tracks);
+    if ("provenance" in source && source.provenance)
+      expect(firstExport.provenance).toMatchObject(source.provenance);
+    else
+      expect(firstExport.provenance).toBeNull();
+
+    await uploadPortableDocument(firstExport);
+    download.mockClear();
+    await chooseMenuAction("document-options", "Export document");
+
+    const secondExport = JSON.parse(await blobText(download.mock.calls[0][0])) as {
+      tracks: unknown;
+      provenance?: unknown;
+    };
+    expect(secondExport.tracks).toEqual(firstExport.tracks);
+    expect(secondExport.provenance).toEqual(firstExport.provenance);
   });
 
   it("reports wrong-format and unsupported-version imports distinctly", async () => {
@@ -252,21 +394,38 @@ describe("MIDI export actions", () => {
 
     await uploadPortableDocument({ ...minimalDocument, version: 2 });
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("version is not supported");
+
+    await uploadPortableDocument({ ...pkg, format: "other.document" });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("not a GrooveSketch document");
+    expect(fetchMock.mock.calls.some(([path]) => path === "/api/package/regenerate")).toBe(false);
   });
 
-  it("opens and dismisses the extra download options", async () => {
-    const toggle = container.querySelector<HTMLButtonElement>('[aria-label="More MIDI downloads"]')!;
-    const options = container.querySelector<HTMLElement>("#download-options")!;
-    expect(options.hidden).toBe(true);
-    await act(async () => toggle.click());
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(options.hidden).toBe(false);
-    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-    expect(options.hidden).toBe(true);
-    expect(document.activeElement).toBe(toggle);
-    await act(async () => toggle.click());
-    await act(async () => document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));
-    expect(options.hidden).toBe(true);
+  it.each(["document-options", "share-options", "download-options"])(
+    "opens and dismisses %s with Escape and an outside click", async (id) => {
+      const toggle = container.querySelector<HTMLButtonElement>(`[aria-controls="${id}"]`)!;
+      const options = container.querySelector<HTMLElement>(`#${id}`)!;
+      expect(options.hidden).toBe(true);
+      await act(async () => toggle.click());
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(options.hidden).toBe(false);
+      await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      expect(options.hidden).toBe(true);
+      expect(document.activeElement).toBe(toggle);
+      await act(async () => toggle.click());
+      await act(async () => document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+      expect(options.hidden).toBe(true);
+    },
+  );
+
+  it("keeps only one workspace menu open and closes it when focus leaves", async () => {
+    const documentToggle = container.querySelector<HTMLButtonElement>('[aria-controls="document-options"]')!;
+    const shareToggle = container.querySelector<HTMLButtonElement>('[aria-controls="share-options"]')!;
+    await act(async () => documentToggle.click());
+    await act(async () => shareToggle.click());
+    expect(container.querySelector<HTMLElement>("#document-options")!.hidden).toBe(true);
+    expect(container.querySelector<HTMLElement>("#share-options")!.hidden).toBe(false);
+    await act(async () => { shareToggle.focus(); button("Generate Sketch").focus(); });
+    expect(container.querySelector<HTMLElement>("#share-options")!.hidden).toBe(true);
   });
 
   it("disables both exports until a package is generated", async () => {
@@ -296,7 +455,7 @@ describe("MIDI export actions", () => {
     vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: vi.fn().mockReturnValue("blob:test") }));
     vi.spyOn(window, "setTimeout").mockImplementation(() => 1);
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-    await act(async () => button("Download Bass + Chords MIDI").click());
+    await chooseMenuAction("download-options", "Download Bass + Chords MIDI");
     expect(fetchMock).toHaveBeenLastCalledWith("/api/package/combined-midi", expect.objectContaining({ body: JSON.stringify(collision) }));
     expect(click).toHaveBeenCalledOnce();
   });
@@ -313,7 +472,7 @@ describe("MIDI export actions", () => {
       expect(this.href).toBe("blob:test");
     });
 
-    await act(async () => button("Download Bass + Chords MIDI").click());
+    await chooseMenuAction("download-options", "Download Bass + Chords MIDI");
     expect(button("Download Bass MIDI").disabled).toBe(true);
     expect(button("Download Bass + Chords MIDI").disabled).toBe(true);
     expect(container.textContent).toContain("Rendering MIDI");
@@ -329,7 +488,7 @@ describe("MIDI export actions", () => {
 
   it("keeps the bass-only download separate", async () => {
     await generate();
-    const toggle = container.querySelector<HTMLButtonElement>('[aria-label="More MIDI downloads"]')!;
+    const toggle = container.querySelector<HTMLButtonElement>('[aria-label="MIDI downloads"]')!;
     await act(async () => toggle.click());
     fetchMock.mockResolvedValueOnce(new Response("bass", { headers: { "content-type": "audio/midi" } }));
     vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: vi.fn().mockReturnValue("blob:bass") }));
@@ -337,7 +496,7 @@ describe("MIDI export actions", () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
       expect(this.download).toBe("bassline.mid");
     });
-    await act(async () => button("Download Bass MIDI").click());
+    await chooseMenuAction("download-options", "Download Bass MIDI");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(fetchMock).toHaveBeenLastCalledWith("/api/package/midi", expect.objectContaining({ body: JSON.stringify(pkg) }));
     expect(click).toHaveBeenCalledOnce();
@@ -347,7 +506,7 @@ describe("MIDI export actions", () => {
     await generate();
     fetchMock.mockResolvedValueOnce(json({ error: "Package is invalid." }, 400));
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-    await act(async () => button("Download Bass + Chords MIDI").click());
+    await chooseMenuAction("download-options", "Download Bass + Chords MIDI");
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Package is invalid.");
     expect(click).not.toHaveBeenCalled();
     expect(button("Download Bass + Chords MIDI").disabled).toBe(false);

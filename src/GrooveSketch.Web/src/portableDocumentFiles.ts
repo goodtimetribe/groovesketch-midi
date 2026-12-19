@@ -1,15 +1,11 @@
-import { exportSketchDocument } from "./portableDocumentAdapters";
-import type { Sketch } from "./sketch";
+import { archiveFilename } from "./archiveFilename";
+import type { GrooveSketchDocumentV1 } from "./portableDocument";
 
 const maximumPortableDocumentBytes = 50 * 1024 * 1024;
 
-export function portableDocumentFilename(sketch: Sketch): string {
-  const seed = Number.isInteger(sketch.pkg.seed) ? String(sketch.pkg.seed) : "document";
-  return `groovesketch-${seed}.groovesketch.json`;
-}
-
-export function portableDocumentJson(sketch: Sketch): string {
-  return JSON.stringify(exportSketchDocument(sketch), null, 2);
+export function portableDocumentFilename(document: GrooveSketchDocumentV1, savedAt = new Date()): string {
+  const { style, key, scale, tempoBpm } = document.musical;
+  return archiveFilename("document", { style, key, scale, bpm: tempoBpm, seed: document.provenance?.seed }, savedAt);
 }
 
 export async function readPortableDocumentFile(file: File): Promise<unknown> {
