@@ -3,7 +3,9 @@ using BasslineGenerator.Export;
 using BasslineGenerator.Generation;
 using BasslineGenerator.Models;
 using BasslineGenerator.MusicTheory;
+using System.Text;
 
+Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 try
 {
     var options = CliOptions.Parse(args);

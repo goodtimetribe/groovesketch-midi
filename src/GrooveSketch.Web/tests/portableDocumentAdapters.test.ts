@@ -83,6 +83,12 @@ describe("portable document adapters", () => {
     expect(sketch.drumNotes).toEqual([]);
   });
 
+  it("preserves absent provenance when an imported document is exported", () => {
+    const imported = importSketchDocument(extensibleDocument);
+
+    expect(exportSketchDocument(imported).provenance).toBeNull();
+  });
+
   it("round-trips the generated fixture while preserving current metadata and provenance divergence", () => {
     const divergedDocument = {
       ...generatedDocument,

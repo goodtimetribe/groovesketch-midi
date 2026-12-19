@@ -72,6 +72,13 @@ export function exportSketchDocument(sketch: Sketch): GrooveSketchDocumentV1 {
 
   const configuration = portableConfiguration(sketch.pkg.effectiveConfiguration);
   const original = importedMetadata.get(sketch);
+  const provenance = original
+    ? original.provenance
+    : {
+      seed: sketch.pkg.seed,
+      engineVersion: sketch.pkg.engineVersion ?? null,
+      configuration,
+    };
   return {
     format: portableDocumentFormat,
     version: portableDocumentVersion,
@@ -89,11 +96,7 @@ export function exportSketchDocument(sketch: Sketch): GrooveSketchDocumentV1 {
       motif: original?.musical.motif ?? null,
     },
     tracks,
-    provenance: original?.provenance ?? {
-      seed: sketch.pkg.seed,
-      engineVersion: sketch.pkg.engineVersion ?? null,
-      configuration,
-    },
+    provenance,
   };
 }
 
@@ -110,10 +113,12 @@ function sectionsFromPortable(sections: PortableSectionV1[] | null, fallback: Po
 function importedConfiguration(document: GrooveSketchDocumentV1): Configuration {
   const provenance = document.provenance?.configuration;
   const musicalSections = document.musical.sections ?? [];
+  const lastBeat = document.tracks.reduce((end, track) => track.notes.reduce(
+    (trackEnd, note) => Math.max(trackEnd, note.startBeat + note.durationBeats), end), 0);
   const fallbackSections = musicalSections.length > 0 ? musicalSections : [{
     name: "Imported",
     style: document.musical.style ?? "Custom",
-    bars: 1,
+    bars: Math.max(1, Math.min(512, Math.ceil(lastBeat / 4))),
     behavior: null,
   }];
   const sections = sectionsFromPortable(
@@ -121,15 +126,19 @@ function importedConfiguration(document: GrooveSketchDocumentV1): Configuration 
     fallbackSections,
   );
   const progression = document.musical.progression;
+  const requestedMode = provenance?.mode ?? (sections.length > 1 ? "custom" : "single");
+  const mode = requestedMode === "single" && sections.length > 1
+    || requestedMode === "arrangement" && sections.some((section) => section.bars !== sections[0].bars)
+    ? "custom" : requestedMode;
   return {
     seed: document.provenance?.seed ?? 0,
     rootNote: document.musical.key ?? provenance?.rootNote ?? "C",
     scaleType: document.musical.scale ?? provenance?.scaleType ?? "Major",
     style: document.musical.style ?? provenance?.style ?? "Custom",
-    mode: provenance?.mode ?? "single",
+    mode,
     bpm: document.musical.tempoBpm,
-    bars: sections.reduce((sum, section) => sum + section.bars, 0),
-    requestedProgression: provenance?.requestedProgression ?? progression?.id ?? null,
+    bars: mode === "custom" ? sections.reduce((sum, section) => sum + section.bars, 0) : sections[0].bars,
+    requestedProgression: progression?.id ?? provenance?.requestedProgression ?? null,
     progressionId: progression?.id ?? provenance?.progressionId ?? "imported",
     progressionName: progression?.name ?? provenance?.progressionName ?? "Imported",
     chordSequence: [...(progression?.chordSequence ?? provenance?.chordSequence ?? ["I"])],
@@ -173,6 +182,7 @@ export function importSketchDocument(value: unknown): Sketch {
     chordNotes: [],
     drumNotes: [],
     patternId: "",
+    source: "portable-document",
   };
   importedMetadata.set(sketch, { musical: document.musical, provenance: document.provenance });
   return sketch;

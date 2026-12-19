@@ -169,7 +169,7 @@ export class PlaybackTransport {
       .filter((id) => !hardwareTrackIds.includes(id as HardwareTrackId));
     for (const id of previousExtraIds) delete this.routes[id];
     this.documentHardwareIds = Object.fromEntries(tracks.map((track, index) => [
-      track.id, melodicTrackIds[index] ?? track.id,
+      track.id, melodicTrackIds[index] ?? `document-track:${index}`,
     ]));
     for (const runtimeId of Object.values(this.documentHardwareIds)) {
       this.routes[runtimeId] ??= { output: null, channel: 0 };
@@ -280,6 +280,16 @@ export class PlaybackTransport {
 
   setTrackEnabled(track: HardwareTrackId | string, enabled: boolean) {
     const targets: readonly TrackId[] = track === "drums" ? drumTrackIds : [this.documentHardwareIds[track] ?? track];
+    this.setRuntimeTracksEnabled(targets, enabled);
+  }
+
+  setDocumentTrackEnabled(trackId: string, enabled: boolean) {
+    const runtimeId = this.documentHardwareIds[trackId];
+    if (!runtimeId) throw new RangeError(`Unknown document track: ${trackId}.`);
+    this.setRuntimeTracksEnabled([runtimeId], enabled);
+  }
+
+  private setRuntimeTracksEnabled(targets: readonly TrackId[], enabled: boolean) {
     if (targets.every((id) => this.mutedTracks.has(id) === !enabled)) return;
     const playing = this.state === "playing";
     if (playing) {

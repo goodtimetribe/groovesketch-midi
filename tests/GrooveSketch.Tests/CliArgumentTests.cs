@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using Melanchall.DryWetMidi.Core;
 
 namespace BasslineGenerator.Tests;
@@ -167,7 +168,8 @@ public class CliArgumentTests : IDisposable
             WorkingDirectory = directory,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
-            RedirectStandardError = true
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8
         };
         startInfo.ArgumentList.Add("exec");
         startInfo.ArgumentList.Add("--runtimeconfig");

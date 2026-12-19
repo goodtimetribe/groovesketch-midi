@@ -12,6 +12,7 @@ export interface Sketch {
   chordNotes: NoteData[];
   drumNotes: NoteData[];
   patternId: string;
+  source?: "portable-document";
 }
 
 export function validateMelodyNotes(value: unknown): NoteData[] {
