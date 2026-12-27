@@ -68,6 +68,13 @@ MIDI exports contain notes and channel assignments, not a physical device
 selection. The All Tracks export uses Circuit Tracks track/channel conventions;
 see the [routing and MIDI design](docs/midi-routing-design.md) for details.
 
+## Licensing
+
+This project is offered under [GPL-3.0-only](LICENSE) or a separate written
+commercial license from Joshua Kersey / GoodTimeTribe. See
+[LICENSING.md](LICENSING.md) for the licensing options, contribution policy, and
+commercial-license contact requirement.
+
 ## Developer documentation
 
 - [SDK Quickstart](docs/sdk-quickstart.md) — consume `GrooveSketch.Core` from

@@ -5,6 +5,9 @@
     <RootNamespace>BasslineGenerator</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <Authors>Joshua Kersey;GoodTimeTribe</Authors>
+    <Copyright>Copyright (c) 2026 Joshua Kersey / GoodTimeTribe</Copyright>
+    <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Melanchall.DryWetMidi" Version="8.0.3" />
