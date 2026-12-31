@@ -1,0 +1,112 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version tag to package (for example, v0.4.0)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate application
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/GrooveSketch.Web/package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Test and build frontend
+        working-directory: src/GrooveSketch.Web
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Test and build .NET solution
+        run: |
+          dotnet restore
+          dotnet build --configuration Release --no-restore
+          dotnet test --configuration Release --no-build
+
+  package:
+    name: Package ${{ matrix.runtime }}
+    needs: validate
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime:
+          - win-x64
+          - osx-x64
+          - osx-arm64
+          - linux-x64
+          - linux-arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/GrooveSketch.Web/package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build and verify release archive
+        shell: pwsh
+        run: >-
+          ./scripts/package-release.ps1
+          -Version "${{ inputs.version || github.ref_name }}"
+          -Runtime "${{ matrix.runtime }}"
+      - name: Upload release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.runtime }}
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: package
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Combine checksums
+        working-directory: release-assets
+        run: cat *.sha256 | sort > SHA256SUMS
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          cat > release-notes.md <<'EOF'
+          Download the archive matching your platform, extract it, and run the included **Start GrooveSketch** launcher. The bundles include the frontend and a self-contained .NET API; no .NET SDK/runtime, Node.js, or compilation is required.
+
+          Available for Windows x64, macOS x64 and arm64, and Linux x64 and arm64. SHA-256 checksums are provided in `SHA256SUMS`. macOS and Windows may require approving the downloaded launcher through their operating-system security prompt.
+          EOF
+          gh release create "$VERSION" release-assets/* \
+            --verify-tag \
+            --title "GrooveSketch MIDI $VERSION" \
+            --notes-file release-notes.md

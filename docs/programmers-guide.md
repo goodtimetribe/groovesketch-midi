@@ -245,9 +245,10 @@ Run `npm test` and `npm run build` in the frontend directory. The production
 build is a static site in `dist/`. Configure `VITE_API_BASE_URL` at build time
 to the API origin (leave it unset when the site and API share an origin), and
 allow the exact frontend origin in the API CORS configuration for cross-origin
-hosting. Root-note and scale choices follow the API's documented OpenAPI
-suggestions; keep them aligned if the API contract changes. The existing deployment workflow deploys only the
-API; publishing the static frontend requires separate hosting configuration.
+hosting. Release publishing copies this build to the API's `wwwroot`, so the
+API serves the frontend and calls same-origin endpoints. Root-note and scale
+choices follow the API's documented OpenAPI suggestions; keep them aligned if
+the API contract changes.
 Packages are saved only when explicitly downloaded by the user.
 
 Run the API from the repository root:
@@ -520,6 +521,17 @@ GitHub Actions runs the CI workflow on pull requests and pushes to `main`,
 or manually from **Actions → CI**. It restores, builds, and tests the solution
 with the .NET 10 SDK, then publishes the API. The `basslinegenerator-api`
 workflow artifact is retained for seven days.
+
+The separate Release workflow runs for `v*` tags and can be invoked manually.
+It validates the frontend and .NET solution, publishes self-contained
+single-file API binaries for `win-x64`, `osx-x64`, `osx-arm64`, `linux-x64`,
+and `linux-arm64`, copies the production frontend into each `wwwroot`, creates
+a platform launcher and archive, verifies the archive contents, and publishes
+the tag's GitHub Release with per-file SHA-256 files and a combined
+`SHA256SUMS` manifest. Local packaging uses the same
+`scripts/package-release.ps1` entry point. Manual workflow dispatch packages
+assets without creating a release; use an existing or newly created `v*` tag
+push for publication.
 
 After validation succeeds, pushes to `main` deploy automatically. To deploy
 manually, select the `main` branch and enable **Deploy the validated main

@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Threading.RateLimiting;
 using BasslineGenerator.Api.Configuration;
 using BasslineGenerator.Api.Models;
@@ -152,10 +154,68 @@ app.UseSwaggerUI(options =>
     options.DocumentTitle = "GrooveSketch MIDI API";
     options.DisplayRequestDuration();
 });
+var frontendIndex = Path.Combine(app.Environment.WebRootPath, "index.html");
+if (File.Exists(frontendIndex))
+{
+    app.UseDefaultFiles();
+    app.UseStaticFiles();
+    app.Use(async (context, next) =>
+    {
+        await next(context);
+        if (context.Request.Method != HttpMethods.Get ||
+            context.Response.StatusCode != StatusCodes.Status404NotFound ||
+            context.Response.HasStarted ||
+            context.Request.Path.StartsWithSegments("/api") ||
+            context.Request.Path.StartsWithSegments("/swagger"))
+        {
+            return;
+        }
+
+        context.Response.StatusCode = StatusCodes.Status200OK;
+        context.Response.ContentType = "text/html; charset=utf-8";
+        await context.Response.SendFileAsync(frontendIndex);
+    });
+}
 app.UseRouting();
 app.UseCors();
 app.UseRateLimiter();
 app.MapControllers();
+app.Lifetime.ApplicationStarted.Register(() =>
+{
+    var browserUrl = app.Urls
+        .Select(address => Uri.TryCreate(address, UriKind.Absolute, out var uri) ? uri : null)
+        .FirstOrDefault(uri => uri is not null && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps));
+    if (browserUrl is null)
+    {
+        return;
+    }
+
+    Console.WriteLine($"GrooveSketch MIDI is available at {browserUrl}");
+    if (builder.Configuration.GetValue<bool>("LocalApp:OpenBrowserOnStart"))
+    {
+        TryOpenBrowser(browserUrl);
+    }
+});
 app.Run();
+
+static void TryOpenBrowser(Uri browserUrl)
+{
+    try
+    {
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = browserUrl.ToString(),
+            UseShellExecute = true
+        });
+    }
+    catch (InvalidOperationException)
+    {
+        Console.WriteLine($"Open your browser and navigate to {browserUrl}");
+    }
+    catch (Win32Exception)
+    {
+        Console.WriteLine($"Open your browser and navigate to {browserUrl}");
+    }
+}
 
 public partial class Program;

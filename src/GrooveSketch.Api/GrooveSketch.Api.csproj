@@ -7,10 +7,16 @@
     <Nullable>enable</Nullable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);1591</NoWarn>
+    <FrontendPublishDirectory Condition="'$(FrontendPublishDirectory)' == ''">../GrooveSketch.Web/dist</FrontendPublishDirectory>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Swagger/generate-form.js" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="6.6.2" />
     <ProjectReference Include="../GrooveSketch.Core/GrooveSketch.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('$(FrontendPublishDirectory)/index.html')">
+    <Content Include="$(FrontendPublishDirectory)/**/*"
+             Link="wwwroot/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

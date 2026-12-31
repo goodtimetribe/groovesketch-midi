@@ -66,6 +66,33 @@ public class ApiTests
         }
     }
 
+    [Fact]
+    public async Task PublishedFrontendServesClientRoutesWithoutCatchingApi404s()
+    {
+        var webRoot = Path.Combine(Path.GetTempPath(), $"groovesketch-web-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(webRoot);
+        await File.WriteAllTextAsync(Path.Combine(webRoot, "index.html"), "<main>GrooveSketch</main>");
+
+        try
+        {
+            await using var factory = new WebApplicationFactory<Program>()
+                .WithWebHostBuilder(builder => builder.UseWebRoot(webRoot));
+            using var client = factory.CreateClient();
+
+            using var page = await client.GetAsync("/sketch/example");
+            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+            Assert.Equal("text/html", page.Content.Headers.ContentType?.MediaType);
+            Assert.Contains("GrooveSketch", await page.Content.ReadAsStringAsync());
+
+            using var missingApi = await client.GetAsync("/api/not-a-route");
+            Assert.Equal(HttpStatusCode.NotFound, missingApi.StatusCode);
+        }
+        finally
+        {
+            Directory.Delete(webRoot, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("Synthwave")]
     [InlineData("machine-world")]

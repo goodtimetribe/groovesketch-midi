@@ -16,7 +16,43 @@ export a sketch for a DAW or compatible hardware.
 - Preview parts together, change playback routing, and export MIDI.
 - Save and reload generation packages or share a sketch with a share code.
 
-## Quick start
+## Download and run
+
+Download the archive for your computer from the
+[latest GitHub Release](https://github.com/goodtimetribe/groovesketch-midi/releases/latest).
+Choose the **x64** build for most Intel/AMD computers, or **arm64** for Apple
+silicon Macs and ARM64 Linux systems. Extract the entire archive, keep its
+files together, and run the included launcher:
+
+| Platform | Launcher |
+| --- | --- |
+| Windows x64 | `Start GrooveSketch.cmd` |
+| macOS x64 / arm64 | `Start GrooveSketch.command` |
+| Linux x64 / arm64 | `Start GrooveSketch.sh` |
+
+The launcher starts the app on `http://127.0.0.1:5080`, opens that address in
+your browser, and prints the address if opening the browser is not possible.
+Keep the launcher terminal/window open while using GrooveSketch. Close it when
+finished. No .NET SDK/runtime, Node.js, installation, or compilation is
+required; the archive contains the frontend and a self-contained API.
+
+On Windows, SmartScreen may show **Windows protected your PC** the first time.
+Choose **More info**, then **Run anyway**. On macOS, the unsigned launcher and
+application may be blocked after download. Control-click the launcher, choose
+**Open**, and approve it in the dialog. If needed, allow it under **System
+Settings → Privacy & Security**, or remove the download quarantine in Terminal:
+
+```sh
+xattr -dr com.apple.quarantine "/path/to/extracted/GrooveSketch" \
+  "/path/to/extracted/Start GrooveSketch.command"
+chmod +x "/path/to/extracted/Start GrooveSketch.command"
+```
+
+On Linux, run `chmod +x "Start GrooveSketch.sh" GrooveSketch` if the extraction
+tool did not preserve executable permissions, then start the launcher.
+Use the `SHA256SUMS` file on the release to verify downloaded archives.
+
+## Developer quick start
 
 Run the app locally. You will need the .NET 10 SDK, Node.js with npm, and a
 modern browser.
@@ -43,6 +79,19 @@ modern browser.
 For example, try **Pop** with **Major**, or **Acid** with **Minor**. The app
 starts with a randomized configuration and seed; keep the seed and settings to
 recreate an idea. A selected drum pattern is needed for **Generate Sketch**.
+
+To reproduce a distributable package locally, install .NET 10, Node.js 22+,
+and PowerShell 7+, then run:
+
+```sh
+pwsh ./scripts/package-release.ps1 -Version 0.4.0 -Runtime linux-x64
+```
+
+Use `-AllSupported` instead of `-Runtime` to build Windows x64, macOS x64 and
+arm64, and Linux x64 and arm64. Each archive is verified for its launcher,
+self-contained executable, licenses, and built frontend. Add `-SmokeTest` when
+the selected runtime matches the current computer to start the packaged app and
+check both the health endpoint and UI.
 
 ## Shape, route, and export
 
