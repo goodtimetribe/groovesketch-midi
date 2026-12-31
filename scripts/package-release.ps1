@@ -13,7 +13,7 @@ $webRoot = Join-Path $repoRoot "src/GrooveSketch.Web"
 $frontendDist = Join-Path $webRoot "dist"
 $apiProject = Join-Path $repoRoot "src/GrooveSketch.Api/GrooveSketch.Api.csproj"
 $artifacts = Join-Path $repoRoot "artifacts"
-$launchers = Join-Path $PSScriptRoot "release"
+$launchers = Join-Path $PSScriptRoot "launchers"
 $verifyScript = Join-Path $PSScriptRoot "verify-package.ps1"
 $normalizedVersion = $Version.TrimStart("v")
 
