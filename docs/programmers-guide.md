@@ -522,16 +522,33 @@ or manually from **Actions → CI**. It restores, builds, and tests the solution
 with the .NET 10 SDK, then publishes the API. The `basslinegenerator-api`
 workflow artifact is retained for seven days.
 
-The separate Release workflow runs for `v*` tags and can be invoked manually.
-It validates the frontend and .NET solution, publishes self-contained
-single-file API binaries for `win-x64`, `osx-x64`, `osx-arm64`, `linux-x64`,
-and `linux-arm64`, copies the production frontend into each `wwwroot`, creates
-a platform launcher and archive, verifies the archive contents, and publishes
-the tag's GitHub Release with per-file SHA-256 files and a combined
-`SHA256SUMS` manifest. Local packaging uses the same
-`scripts/package-release.ps1` entry point. Manual workflow dispatch packages
-assets without creating a release; use an existing or newly created `v*` tag
-push for publication.
+The separate Release workflow runs only for pushed `v*` tags. It verifies that
+the checkout is the exact tag commit, accepts only semantic version names
+(`vMAJOR.MINOR.PATCH`, optionally followed by a prerelease suffix), validates
+the frontend and .NET solution, and publishes self-contained single-file API
+binaries for `win-x64`, `osx-x64`, `osx-arm64`, `linux-x64`, and
+`linux-arm64`. Each copy contains the production frontend in `wwwroot` and a
+platform launcher. The workflow verifies every archive, assembles and checks
+the five-entry `SHA256SUMS` manifest, then creates or updates the matching
+GitHub Release with per-file checksum assets.
+
+For a release, use a clean, validated `main` checkout and a new version:
+
+```sh
+git switch main
+git pull --ff-only
+git tag -a v1.2.3 -m "GrooveSketch MIDI v1.2.3"
+git push origin v1.2.3
+```
+
+Do not overwrite an existing tag. GitHub Actions serializes runs for each tag.
+A failed workflow can be rerun from the Actions page: mutable releases receive
+the rebuilt assets with `--clobber`, while complete immutable releases are
+treated as already published. An immutable release with missing assets is not
+modified; correct the process and publish a new version. Standard release notes
+describe installation and identify the tag and commit, while tags containing a
+hyphen are published as prereleases. Local packaging uses the same
+`scripts/package-release.ps1` entry point for reproducible archive construction.
 
 After validation succeeds, pushes to `main` deploy automatically. To deploy
 manually, select the `main` branch and enable **Deploy the validated main

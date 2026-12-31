@@ -4,12 +4,6 @@ on:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Version tag to package (for example, v0.4.0)
-        required: true
-        type: string
 
 permissions:
   contents: write
@@ -24,6 +18,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify version tag
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Tag '$TAG' is not a supported semantic version." >&2
+            exit 1
+          fi
+          test "$(git rev-parse "${GITHUB_REF}^{commit}")" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          echo "Verified $TAG points to $EXPECTED_SHA."
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -59,6 +70,9 @@ jobs:
           - linux-arm64
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -71,7 +85,7 @@ jobs:
         shell: pwsh
         run: >-
           ./scripts/package-release.ps1
-          -Version "${{ inputs.version || github.ref_name }}"
+          -Version "${{ github.ref_name }}"
           -Runtime "${{ matrix.runtime }}"
       - name: Upload release asset
         uses: actions/upload-artifact@v4
@@ -84,10 +98,12 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: package
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
@@ -95,18 +111,82 @@ jobs:
           merge-multiple: true
       - name: Combine checksums
         working-directory: release-assets
-        run: cat *.sha256 | sort > SHA256SUMS
-      - name: Create release
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat *.sha256 | sort > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 5
+
+          expected=(
+            "GrooveSketch-MIDI-${GITHUB_REF_NAME}-win-x64.zip"
+            "GrooveSketch-MIDI-${GITHUB_REF_NAME}-osx-x64.tar.gz"
+            "GrooveSketch-MIDI-${GITHUB_REF_NAME}-osx-arm64.tar.gz"
+            "GrooveSketch-MIDI-${GITHUB_REF_NAME}-linux-x64.tar.gz"
+            "GrooveSketch-MIDI-${GITHUB_REF_NAME}-linux-arm64.tar.gz"
+          )
+          for archive in "${expected[@]}"; do
+            test -s "$archive"
+            test -s "$archive.sha256"
+          done
+      - name: Create or update release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ github.ref_name }}
+        shell: bash
         run: |
-          cat > release-notes.md <<'EOF'
+          set -euo pipefail
+          cat > release-notes.md <<EOF
           Download the archive matching your platform, extract it, and run the included **Start GrooveSketch** launcher. The bundles include the frontend and a self-contained .NET API; no .NET SDK/runtime, Node.js, or compilation is required.
 
           Available for Windows x64, macOS x64 and arm64, and Linux x64 and arm64. SHA-256 checksums are provided in `SHA256SUMS`. macOS and Windows may require approving the downloaded launcher through their operating-system security prompt.
+
+          Release source: \`$VERSION\` at \`$GITHUB_SHA\`.
           EOF
-          gh release create "$VERSION" release-assets/* \
-            --verify-tag \
-            --title "GrooveSketch MIDI $VERSION" \
-            --notes-file release-notes.md
+
+          prerelease=()
+          if [[ "$VERSION" == *-* ]]; then
+            prerelease=(--prerelease)
+          fi
+
+          if gh release view "$VERSION" --json isImmutable,assets > existing-release.json 2>/dev/null; then
+            if [[ "$(jq -r '.isImmutable' existing-release.json)" == "true" ]]; then
+              expected_file=$(mktemp)
+              actual_file=$(mktemp)
+              trap 'rm -f "$expected_file" "$actual_file"' EXIT
+              cat > "$expected_file" <<EOF
+          GrooveSketch-MIDI-${VERSION}-linux-arm64.tar.gz
+          GrooveSketch-MIDI-${VERSION}-linux-arm64.tar.gz.sha256
+          GrooveSketch-MIDI-${VERSION}-linux-x64.tar.gz
+          GrooveSketch-MIDI-${VERSION}-linux-x64.tar.gz.sha256
+          GrooveSketch-MIDI-${VERSION}-osx-arm64.tar.gz
+          GrooveSketch-MIDI-${VERSION}-osx-arm64.tar.gz.sha256
+          GrooveSketch-MIDI-${VERSION}-osx-x64.tar.gz
+          GrooveSketch-MIDI-${VERSION}-osx-x64.tar.gz.sha256
+          GrooveSketch-MIDI-${VERSION}-win-x64.zip
+          GrooveSketch-MIDI-${VERSION}-win-x64.zip.sha256
+          SHA256SUMS
+          EOF
+              jq -r '.assets[].name' existing-release.json | sort > "$actual_file"
+              if ! sort -o "$expected_file" "$expected_file" ||
+                 ! cmp -s "$expected_file" "$actual_file"; then
+                echo "Release $VERSION is immutable but does not contain the complete asset set." >&2
+                exit 1
+              fi
+              echo "Immutable release $VERSION is already complete; duplicate run is a no-op."
+              exit 0
+            fi
+
+            gh release edit "$VERSION" \
+              --title "GrooveSketch MIDI $VERSION" \
+              --notes-file release-notes.md \
+              --draft=false \
+              --prerelease="$([[ "$VERSION" == *-* ]] && echo true || echo false)"
+            gh release upload "$VERSION" release-assets/* --clobber
+          else
+            gh release create "$VERSION" release-assets/* \
+              --verify-tag \
+              --title "GrooveSketch MIDI $VERSION" \
+              --notes-file release-notes.md \
+              "${prerelease[@]}"
+          fi

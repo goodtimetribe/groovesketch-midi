@@ -93,6 +93,29 @@ self-contained executable, licenses, and built frontend. Add `-SmokeTest` when
 the selected runtime matches the current computer to start the packaged app and
 check both the health endpoint and UI.
 
+## Maintainer releases
+
+Releases are created automatically by
+[`.github/workflows/release.yml`](.github/workflows/release.yml) when a
+semantic-version tag is pushed:
+
+1. Update `main`, verify the intended commit is tested, and select a version
+   that has never been tagged or released.
+2. From the clean checkout, run `git tag -a v1.2.3 -m "GrooveSketch MIDI v1.2.3"`
+   and `git push origin v1.2.3`.
+3. Monitor **Actions → Release**. The workflow validates the tagged commit,
+   builds all supported self-contained archives with
+   `scripts/package-release.ps1`, validates `SHA256SUMS`, and creates or updates
+   the matching GitHub Release.
+
+Only `vMAJOR.MINOR.PATCH` and `vMAJOR.MINOR.PATCH-prerelease` tags trigger a
+valid release; the workflow rejects other `v*` names. Do not move, replace, or
+force-push an existing tag. A rerun updates a mutable release with the same tag;
+if the repository makes releases immutable, a complete existing release is
+verified as a no-op, while an incomplete immutable release fails with a precise
+error and requires a new version. Release notes are generated from the
+workflow's standard end-user instructions and identify the tagged commit.
+
 ## Shape, route, and export
 
 Use the piano roll to inspect the tracks and the creative controls to replace
